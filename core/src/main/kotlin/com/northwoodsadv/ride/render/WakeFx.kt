@@ -9,7 +9,6 @@ import com.northwoodsadv.ride.physics.Motorcycle
 import com.northwoodsadv.ride.world.Ground
 import com.northwoodsadv.ride.world.GroundSample
 import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
@@ -30,7 +29,13 @@ class WakeFx(private val ground: Ground) : Disposable {
     private var ringTimer = 0.0
     private val mb = MeshBuilder(2048)
     private var mesh: Mesh? = null
-    private var capacity = 0
+
+    /** Development and tests: as many rings and drops as there can ever be at once. */
+    internal fun fillToLimit() {
+        rings.clear(); drops.clear()
+        repeat(MAX_RINGS) { rings += Ring(0.0, 0.0, 0.0, 0.5f, 2f, 1.8f, 1f) }
+        repeat(MAX_DROPS) { drops += Drop(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1f, 0.8f, 0.05f) }
+    }
 
     fun update(dt: Double, bike: Motorcycle) {
         for (r in rings) r.age += dt.toFloat()
@@ -72,8 +77,8 @@ class WakeFx(private val ground: Ground) : Disposable {
         }
     }
 
-    fun render(shader: ShaderProgram, originE: Double, originN: Double, baseH: Double) {
-        if (rings.isEmpty() && drops.isEmpty()) return
+    /** The rings and drops as triangles in [mb] (no GL: tests use it too). */
+    internal fun build(originE: Double, originN: Double, baseH: Double): MeshBuilder {
         mb.clear()
         for (r in rings) {
             val t = r.age / r.life
@@ -109,12 +114,15 @@ class WakeFx(private val ground: Ground) : Disposable {
             val w2 = mb.vertex(x, y + s, z + s, 0f, 1f, 0f, c); val w3 = mb.vertex(x, y + s, z - s, 0f, 1f, 0f, c)
             mb.quad(w0, w1, w2, w3)
         }
-        if (mb.vertCount > capacity) {
-            mesh?.dispose()
-            capacity = max(mb.vertCount, 1024) * 2
-            mesh = Mesh(false, capacity, capacity * 2, ChunkManager.ATTRS)
-        }
-        val m = mesh ?: return
+        return mb
+    }
+
+    fun render(shader: ShaderProgram, originE: Double, originN: Double, baseH: Double) {
+        if (rings.isEmpty() && drops.isEmpty()) return
+        build(originE, originN, baseH)
+        // Sized once for the most rings and drops there can be: rings take about four indices per
+        // vertex, so a mesh sized by vertices alone overflowed its indices in a long ford.
+        val m = mesh ?: Mesh(false, MAX_VERTS, MAX_INDICES, ChunkManager.ATTRS).also { mesh = it }
         m.setVertices(mb.verts, 0, mb.vertCount * MeshBuilder.STRIDE)
         m.setIndices(mb.idx, 0, mb.idxCount)
         Gdx.gl.glEnable(GL20.GL_BLEND)
@@ -135,5 +143,8 @@ class WakeFx(private val ground: Ground) : Disposable {
         private const val SEG = 18
         private const val MAX_RINGS = 60
         private const val MAX_DROPS = 260
+        /** Vertices and indices: each ring is 3 x (SEG + 1) vertices and SEG x 2 quads; each drop two quads. */
+        const val MAX_VERTS = MAX_RINGS * 3 * (SEG + 1) + MAX_DROPS * 8
+        const val MAX_INDICES = MAX_RINGS * SEG * 12 + MAX_DROPS * 12
     }
 }

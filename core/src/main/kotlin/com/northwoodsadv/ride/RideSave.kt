@@ -5,7 +5,7 @@ import java.util.Locale
 /**
  * A route ridden part way: where the bike was (as latitude/longitude, so it doesn't depend on
  * the map projection), which way it faced, how far along the route and the odometer. [routeHash]
- * identifies the GPX contents, so an edited file starts afresh.
+ * identifies the route's settings, so a route made differently starts afresh.
  */
 class RideSave(
     val lat: Double, val lon: Double, val heading: Double,
@@ -24,8 +24,5 @@ class RideSave(
                     if (f.size == 8) f[7].toDouble() else Double.NaN)
             } catch (_: NumberFormatException) { null }
         }
-
-        /** The name rides are saved under: the route's file name without ".gpx", as the route list stores it. */
-        fun key(name: String) = name.removeSuffix(".gpx").replace(Regex("[^A-Za-z0-9 ._-]"), "_").take(60)
     }
 }

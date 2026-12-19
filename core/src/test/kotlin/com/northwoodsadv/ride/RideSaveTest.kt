@@ -17,11 +17,6 @@ class RideSaveTest {
         assertNull(RideSave.parse(null)); assertNull(RideSave.parse("")); assertNull(RideSave.parse("1;x;y;z;1;2;3"))
     }
 
-    @Test fun keysMatchTheRouteList() {
-        assertEquals("Sample_ Kancamagus Highway _approx._", RideSave.key("Sample: Kancamagus Highway (approx.).gpx"))
-        assertEquals(RideSave.key("Sample: Kancamagus Highway (approx.)"), RideSave.key("Sample: Kancamagus Highway (approx.).gpx"))
-    }
-
     @Test fun keepsTheTimeOfDayAndReadsOldSaves() {
         val s = RideSave(44.0, -71.6, 0.5, 100.0, 200.0, 7, 18.25)
         assertEquals(18.25, RideSave.parse(s.format())!!.hours, 1e-4)

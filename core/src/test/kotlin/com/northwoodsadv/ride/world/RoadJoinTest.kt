@@ -40,30 +40,6 @@ class RoadJoinTest {
         assertTrue(worst < 0.1, "worst step %.2f m per 50 cm".format(worst))
     }
 
-    @Test
-    fun gpxCornerCutMeetsTheRoadsItJoins() {
-        val main = Road(1, RoadSpec(RoadKind.HIGHWAY, Surface.ASPHALT, 7.6, 0.0, "Main"), line(0.0, 2000.0), hills)
-        val side = Road(2, RoadSpec(RoadKind.MINOR, Surface.ASPHALT, 6.0, 0.1, "Side"),
-            Polyline(doubleArrayOf(1000.0, 1000.0), doubleArrayOf(0.0, 800.0)).resample(2.5), hills)
-        // The track runs 30 m along the main road, then cuts the corner onto the side road.
-        val stub = Road(-1000, RoadSpec(RoadKind.MINOR, Surface.ASPHALT, 6.0, 0.12, "Track"),
-            Polyline(doubleArrayOf(960.0, 990.0, 1000.0, 1000.0), doubleArrayOf(0.0, 0.0, 10.0, 40.0)).resample(2.5), hills)
-        val roads = listOf(main, side, stub)
-        Road.connectAll(roads)
-        val g0 = Ground(hills, roads)
-        Road.flushWithMapped(roads) { g0.shoulder(it) }
-        val ground = Ground(hills, roads)
-        val p = DoubleArray(3)
-        var worst = 0.0; var prev = Double.NaN; var s = 0.0
-        while (s < stub.line.length) {
-            stub.line.pointAt(s, p)
-            val h = ground.height(p[0], p[1], false)
-            if (!prev.isNaN()) worst = maxOf(worst, abs(h - prev))
-            prev = h; s += 0.5
-        }
-        assertTrue(worst < 0.15, "worst step along the track %.2f m per 50 cm".format(worst))
-    }
-
     /**
      * A sharp vertex in a road's line (a switchback): crossing the inside of it, the distance
      * along the road used to jump where the nearest segment changed, and the road's height

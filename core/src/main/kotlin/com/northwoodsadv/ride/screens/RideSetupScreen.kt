@@ -7,8 +7,7 @@ import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.utils.Align
 import com.northwoodsadv.ride.NwadvGame
-import com.northwoodsadv.ride.RideSave
-import com.northwoodsadv.ride.geo.GpxFile
+import com.northwoodsadv.ride.gen.RouteParams
 import com.northwoodsadv.ride.physics.Difficulty
 import com.northwoodsadv.ride.physics.SteerMode
 import com.northwoodsadv.ride.render.Season
@@ -20,9 +19,9 @@ import com.northwoodsadv.ride.render.Season
  */
 class RideSetupScreen(
     private val game: NwadvGame,
-    private val name: String,
-    private val contents: String,
-    private val gpx: GpxFile,
+    private val params: RouteParams,
+    /** Where Back goes: the menu, or the generator the route came from. */
+    private val back: () -> Unit = { game.toMenu() },
 ) : ScreenAdapter() {
     private enum class Tab(val label: String) { ASSISTS("Riding assists"), CONDITIONS("Conditions") }
     private var tab = Tab.ASSISTS
@@ -30,16 +29,16 @@ class RideSetupScreen(
     override fun render(delta: Float) {
         Gdx.gl.glClearColor(0.07f, 0.1f, 0.08f, 1f)
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT)
-        if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE) || Gdx.input.isKeyJustPressed(Input.Keys.BACK)) { game.toMenu(); return }
+        if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE) || Gdx.input.isKeyJustPressed(Input.Keys.BACK)) { back(); return }
         val ui = game.ui
         val s = game.settings
         val u = ui.u
         ui.begin()
         ui.text("RIDE SETUP", u * 3, ui.h - u * 2.5f, ORANGE, Align.left, ui.big)
         val bike = com.northwoodsadv.ride.bikes.Bikes.byId(s.bikeId)
-        val save = s.rideSave(RideSave.key(name))?.takeIf { it.routeHash == contents.hashCode() }
+        val save = s.rideSave(params.saveKey)?.takeIf { it.routeHash == params.encode().hashCode() }
         val where = if (save != null) "continuing at ${s.distance(save.along)}" else "from the start"
-        ui.text("${gpx.name} on ${bike.shortDisplayName}, $where", u * 3, ui.h - u * 8.5f, Color.LIGHT_GRAY, Align.left, ui.font, ui.w - u * 6)
+        ui.text("${params.title} (${params.summary(s.imperial)}) on ${bike.shortDisplayName}, $where", u * 3, ui.h - u * 8.5f, Color.LIGHT_GRAY, Align.left, ui.font, ui.w - u * 6)
 
         // Tabs.
         val x0 = u * 3; val w = ui.w - u * 6
@@ -92,9 +91,9 @@ class RideSetupScreen(
             }
         }
 
-        if (ui.button("Back", x0, u * 3, w * 0.25f, btnH)) { game.toMenu(); ui.endFrame(); return }
+        if (ui.button("Back", x0, u * 3, w * 0.25f, btnH)) { ui.endFrame(); back(); return }
         if (ui.button("Confirm and start", x0 + w * 0.6f, u * 3, w * 0.4f, btnH, active = true)) {
-            ui.endFrame(); game.beginRide(name, contents, gpx); return
+            ui.endFrame(); game.beginRide(params); return
         }
         ui.endFrame()
     }

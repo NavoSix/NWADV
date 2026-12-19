@@ -1,17 +1,14 @@
 package com.northwoodsadv.ride.world
 
 import com.badlogic.gdx.utils.GdxNativesLoader
-import com.northwoodsadv.ride.data.DiskCache
-import com.northwoodsadv.ride.geo.GpxParser
 import org.junit.Test
-import java.io.File
 
 /** Debug: lists the deepest road cuts and strongest banking on a route (NWADV_CUTS=<route file>). */
 class CutScan {
     @Test fun scan() {
         val routeName = System.getenv("NWADV_CUTS") ?: return
         GdxNativesLoader.load()
-        val world = WorldBuilder(DiskCache(File("build/ride-cache"))).build(GpxParser.parse(File("../assets/routes/$routeName").readText()))
+        val world = WorldBuilder().build(TestRoutes.params(routeName))
         val g = world.ground
         val p = DoubleArray(3)
         if (System.getenv("NWADV_CHUNKS") != null) {

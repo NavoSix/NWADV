@@ -270,9 +270,7 @@ class ChunkBuilder(private val ground: Ground, private val baseH: Double, var se
             // Order so the faces point up regardless of direction (cull disabled for ribbons anyway).
             m.tri(p, p + 1, q + 1); m.tri(p, q + 1, q)
         }
-        // (No painted lines on the bits of GPX track that cut a corner between mapped roads.)
-        val stub = road.id < 0 && road.id > com.northwoodsadv.ride.world.SceneryBuilder.DRIVEWAY_ID && road.line.length < 300
-        if (d.level <= 1 && road.spec.surface.isPaved && !stub) markings(d, m, road, ground.roads.indexOf(road), s0, s1, gs, a, b, lift)
+        if (d.level <= 1 && road.spec.surface.isPaved) markings(d, m, road, ground.roads.indexOf(road), s0, s1, gs, a, b, lift)
     }
 
     /**

@@ -125,6 +125,29 @@ class Ui : InputAdapter(), Disposable {
         return v
     }
 
+    /**
+     * A setting on a horizontal slider: [label] and [valueText] above a track filled to [value]
+     * (0..1). Drag along it (starting anywhere on the panel) to change it; returns the new value
+     * while it's held, else [value].
+     */
+    fun setting(label: String, valueText: String, value: Float, x: Float, y: Float, sw: Float, sh: Float): Float {
+        rect(x, y, sw, sh, BUTTON)
+        val top = y + sh - u * 0.5f
+        text(label, x + u * 0.8f, top, Color.LIGHT_GRAY)
+        text(valueText, x + sw - u * 0.8f, top, Color.WHITE, Align.right)
+        val tx = x + u * 1.4f; val tw = sw - u * 2.8f; val ty = y + sh * 0.3f
+        var v = value
+        for (p in 0 until 10) {
+            if (!down[p] || downX[p] !in x..x + sw || downY[p] !in y..y + sh) continue
+            v = ((Gdx.input.getX(p).toFloat() - tx) / tw).coerceIn(0f, 1f)
+            break
+        }
+        rect(tx, ty - u * 0.25f, tw, u * 0.5f, TRACK)
+        rect(tx, ty - u * 0.25f, tw * v, u * 0.5f, ACCENT)
+        rect(tx + tw * v - u * 0.55f, ty - u * 1.0f, u * 1.1f, u * 2.0f, Color.WHITE)
+        return v
+    }
+
     /** Horizontal slider, -1..1, or NaN when not touched. */
     fun hslider(x: Float, y: Float, sw: Float, sh: Float): Float {
         for (p in 0 until 10) {
@@ -175,5 +198,6 @@ class Ui : InputAdapter(), Disposable {
         val BORDER = Color(1f, 1f, 1f, 0.25f)
         val PANEL = Color(0.05f, 0.07f, 0.06f, 0.72f)
         val ACCENT = Color(0.95f, 0.55f, 0.15f, 1f)
+        val TRACK = Color(0.28f, 0.3f, 0.29f, 1f)
     }
 }

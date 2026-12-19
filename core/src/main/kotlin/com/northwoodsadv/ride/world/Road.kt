@@ -28,7 +28,7 @@ class Road(
      */
     before: Polyline? = null, after: Polyline? = null,
 ) {
-    val seed = (id xor (id ushr 32)).toInt() * 31 + 7
+    val seed = seedFor(id)
     val halfWidth = spec.width / 2
     private val profile: FloatArray
     private val bank: FloatArray
@@ -186,6 +186,9 @@ class Road(
     companion object {
         const val STEP = 4.0
 
+        /** The seed of a road's procedural features, from its id. */
+        fun seedFor(id: Long) = (id xor (id ushr 32)).toInt() * 31 + 7
+
         /**
          * Roads that join end to end, or end on another road, are graded to meet at the same
          * height. OpenStreetMap splits a road into separate ways at junctions, bridges and
@@ -221,48 +224,6 @@ class Road(
 
         private const val SHORT = 70.0
 
-        /**
-         * GPX-only stretches (ids below zero) that run along or across mapped roads take those
-         * roads' level where they overlap them, and run straight between: the track overlaps the
-         * roads it joins and cuts junction corners, and must meet them flush.
-         */
-        fun flushWithMapped(roads: List<Road>, shoulder: (Road) -> Double) {
-            val mapped = roads.filter { it.id >= 0 }
-            if (mapped.isEmpty()) return
-            val idx = SegmentIndex(mapped.map { it.line }, DoubleArray(mapped.size) { mapped[it].halfWidth + shoulder(mapped[it]) + 3.0 }, 24.0)
-            val hits = Array(16) { SegmentIndex.Hit() }
-            val p = DoubleArray(3)
-            for (r in roads) {
-                if (r.id >= 0 || r.spec.bridge) continue
-                val n = r.profile.size
-                val target = DoubleArray(n) { Double.NaN }
-                for (i in 0 until n) {
-                    r.line.pointAt(i * STEP, p)
-                    val cnt = idx.nearestPerLine(p[0], p[1], 30.0, hits)
-                    var bestD = Double.MAX_VALUE
-                    for (q in 0 until cnt) {
-                        val m = mapped[hits[q].line]
-                        val over = hits[q].dist - (m.halfWidth + shoulder(m) + 1.5)
-                        if (over <= 0 && over < bestD) { bestD = over; target[i] = m.heightAt(hits[q].along) }
-                    }
-                }
-                var any = false
-                for (i in 0 until n) if (!target[i].isNaN()) { r.profile[i] = target[i].toFloat(); any = true }
-                if (!any) continue
-                // Straight across the gaps between overlaps (a corner cut); free ends keep their own.
-                var i = 0
-                while (i < n) {
-                    if (!target[i].isNaN()) { i++; continue }
-                    var j = i
-                    while (j < n && target[j].isNaN()) j++
-                    if (i > 0 && j < n) {
-                        val a = target[i - 1]; val b = target[j]
-                        for (k in i until j) r.profile[k] = (a + (b - a) * (k - i + 1) / (j - i + 1)).toFloat()
-                    }
-                    i = j
-                }
-            }
-        }
         /** Steepest bank on a public road (8%) and a little extra on old built-up curves. */
         const val MAX_BANK = 0.08
 

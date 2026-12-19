@@ -42,6 +42,23 @@ class Settings : com.northwoodsadv.ride.progress.ProgressStore {
     }
     private val rides: Preferences = Gdx.app.getPreferences("nwadv-rides")
 
+    /** The rider's own generated routes, most recent first (at most [RECENT]). */
+    fun recentRoutes(): List<com.northwoodsadv.ride.gen.RouteParams> =
+        prefs.getString("recentRoutes", "").split("|").mapNotNull { com.northwoodsadv.ride.gen.RouteParams.decode(it) }
+
+    fun rememberRoute(p: com.northwoodsadv.ride.gen.RouteParams) {
+        if (p.preset != null) return
+        val list = listOf(p) + recentRoutes().filter { it != p }
+        prefs.putString("recentRoutes", list.take(RECENT).joinToString("|") { it.encode() })
+        prefs.flush()
+    }
+
+    /** The generator's sliders as the rider last left them. */
+    var generator: com.northwoodsadv.ride.gen.RouteParams
+        get() = com.northwoodsadv.ride.gen.RouteParams.decode(prefs.getString("generator", null))
+            ?: com.northwoodsadv.ride.gen.RouteParams(com.northwoodsadv.ride.gen.RouteParams.randomSeed())
+        set(v) { prefs.putString("generator", v.copy(preset = null).encode()); prefs.flush() }
+
     override fun number(key: String) = prefs.getString(key, "0").toDoubleOrNull() ?: 0.0
     override fun setNumber(key: String, v: Double) { prefs.putString(key, v.toString()) }
     override fun isUnlocked(a: com.northwoodsadv.ride.progress.Achievement) = prefs.getBoolean("unlocked.${a.id}", false)
@@ -93,4 +110,8 @@ class Settings : com.northwoodsadv.ride.progress.ProgressStore {
         if (m < 1000) "%d m".format(m.toInt() / 10 * 10) else "%.1f km".format(m / 1000)
     }
     fun elevation(m: Double): String = if (imperial) "%,d ft".format((m * 3.28084).toInt()) else "%,d m".format(m.toInt())
+
+    companion object {
+        const val RECENT = 6
+    }
 }

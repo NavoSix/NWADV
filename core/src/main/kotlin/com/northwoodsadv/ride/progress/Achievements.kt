@@ -6,7 +6,7 @@ enum class Goal {
     WATER_DISTANCE,
     /** Seconds in a row at or above a speed (m/s). */
     SUSTAINED_SPEED,
-    /** Total distance (m) on Class VI roads and trails of routes the rider loaded. */
+    /** Total distance (m) on Class VI roads and trails of routes the rider generated (not the Sampler). */
     CLASS_VI_OWN_ROUTES,
     /** Total distance (m) ridden after dark. */
     NIGHT_DISTANCE,
@@ -85,7 +85,7 @@ class AchievementTracker(private val store: ProgressStore, private val bikeId: S
 
     /**
      * One step of riding: [speed] in m/s; [inWater] wheels in water; [onClassVI] on a Class VI
-     * road or trail; [ownRoute] the route is one the rider loaded (not a bundled sample); [night]
+     * road or trail; [ownRoute] the route is one the rider generated (not the Sampler); [night]
      * it's dark; [airborne] both wheels are off the ground. Returns anything newly unlocked.
      */
     fun update(dt: Double, speed: Double, inWater: Boolean, onClassVI: Boolean, ownRoute: Boolean,

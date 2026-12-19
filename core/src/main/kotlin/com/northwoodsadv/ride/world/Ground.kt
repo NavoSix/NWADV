@@ -65,7 +65,7 @@ class Ground(
         RoadKind.GRAVEL -> 0.8; RoadKind.CLASS_VI -> 0.4; RoadKind.TRAIL -> 0.2
     }
 
-    /** Which road's surface wins where two overlap: bigger roads, then mapped over GPX-only. */
+    /** Which road's surface wins where two overlap: bigger roads, then roads over driveways. */
     private fun priority(r: Road) = when (r.spec.kind) {
         RoadKind.HIGHWAY -> 6; RoadKind.MAJOR -> 5; RoadKind.MINOR -> 4; RoadKind.GRAVEL -> 3
         RoadKind.SERVICE -> 2; RoadKind.CLASS_VI -> 1; RoadKind.TRAIL -> 0
@@ -171,7 +171,7 @@ class Ground(
             val v = (w * w).let { it * it }.let { it * it }
             sumW += v; sumH += v * ew
             // On a road's surface the most important road there sets the level, taking over from
-            // 1.5 m outside its edge to 2.5 m in: a side road (or a GPX corner cut) running onto a
+            // 1.5 m outside its edge to 2.5 m in: a side road (or a driveway) running onto a
             // main road meets it flush instead of averaging with it, or with its fill slope.
             if (h.dist <= flat + 1.5) {
                 val pr = priority(r); val depth = flat - h.dist

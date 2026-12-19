@@ -1,6 +1,5 @@
 package com.northwoodsadv.ride.world
 
-import com.northwoodsadv.ride.geo.GpxWaypoint
 import com.northwoodsadv.ride.geo.LocalProjection
 import com.northwoodsadv.ride.geo.Polyline
 import com.northwoodsadv.ride.osm.OsmData
@@ -28,7 +27,7 @@ import kotlin.math.sqrt
  * - **Roadside**: guard rails on high fills and bridges, stone walls and fences along fields
  *   and through the woods, speed limit, curve and moose signs.
  * - **Landmarks**: viewpoints (with the view cleared), named boulders and big glacial erratics,
- *   churches, monuments and historical markers, covered bridges, towers, and your GPX waypoints.
+ *   churches, monuments and historical markers, covered bridges and towers.
  *
  * Roadside cosmetics are kept off Class VI roads and trails: those stay wild.
  */
@@ -37,7 +36,6 @@ class SceneryBuilder(
     private val osm: OsmData,
     private val proj: LocalProjection,
     private val route: Polyline,
-    private val waypoints: List<GpxWaypoint>,
 ) {
     private val roads = ground.roads
     private val elevation = ground.elevation
@@ -257,7 +255,7 @@ class SceneryBuilder(
     // --- junctions ---------------------------------------------------------------------------
 
     private fun findJunctions() {
-        // GPX stretches that cut a corner between mapped roads aren't roads of their own.
+        // Driveways (ids below zero) don't make junctions.
         val skip = BooleanArray(roads.size) { val r = roads[it]; r.spec.bridge || r.spec.tunnel || (r.id < 0 && (!r.spec.isClassVI || r.line.length < 150)) }
         val idx = SegmentIndex(roads.map { it.line }, DoubleArray(roads.size) { 10.0 }, 16.0)
         val hits = Array(16) { SegmentIndex.Hit() }
@@ -849,13 +847,6 @@ class SceneryBuilder(
                 (t["amenity"] != null || t["shop"] != null) && name != null -> landmarks += Landmark(name, "Stop", sp.x, sp.y)
                 t["natural"] == "peak" && name != null -> landmarks += Landmark(name + (t["ele"]?.toDoubleOrNull()?.let { " (%,d ft)".format((it * 3.28084).toInt()) } ?: ""), "Peak", sp.x, sp.y)
             }
-        }
-        // The club's own waypoints from the GPX file.
-        for (w in waypoints) {
-            val x = proj.east(w.point.lon); val y = proj.north(w.point.lat)
-            landmarks += Landmark(w.name, "Waypoint", x, y)
-            val c = roadsideSign(x, y) ?: continue
-            props += Prop(PropKind.BROWN_SIGN, c[0], c[1], c[2], 0.05, 0.9, 2.4, w.name.hashCode(), wrap(w.name, 14))
         }
     }
 

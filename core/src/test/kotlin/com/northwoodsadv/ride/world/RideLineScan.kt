@@ -1,10 +1,7 @@
 package com.northwoodsadv.ride.world
 
 import com.badlogic.gdx.utils.GdxNativesLoader
-import com.northwoodsadv.ride.data.DiskCache
-import com.northwoodsadv.ride.geo.GpxParser
 import org.junit.Test
-import java.io.File
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -12,15 +9,13 @@ import kotlin.math.sin
 /**
  * Rides a route's line looking for the things that stop a ride: steps and walls in the ground,
  * gaps where no road is under the track, buildings or boulders in the way, water over the road.
- * Development scan: NWADV_LINESCAN=<gpx path> (and -Dnwadv.osmFile for a saved map).
+ * Development scan: NWADV_LINESCAN=<route: "sampler" or a seed>.
  */
 class RideLineScan {
     @Test fun scan() {
         val path = System.getenv("NWADV_LINESCAN") ?: return
-        System.getenv("NWADV_OSM")?.let { System.setProperty("nwadv.osmFile", it) }
         GdxNativesLoader.load()
-        val gpx = GpxParser.parse(File(path).readText())
-        val world = WorldBuilder(DiskCache(File("build/ride-cache"))).build(gpx)
+        val world = WorldBuilder().build(TestRoutes.params(path))
         val g = world.ground
         val p = DoubleArray(3)
         val gs = GroundSample()

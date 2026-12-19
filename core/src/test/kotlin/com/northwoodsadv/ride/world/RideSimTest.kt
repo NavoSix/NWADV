@@ -1,8 +1,6 @@
 package com.northwoodsadv.ride.world
 
 import com.badlogic.gdx.utils.GdxNativesLoader
-import com.northwoodsadv.ride.data.DiskCache
-import com.northwoodsadv.ride.geo.GpxParser
 import com.northwoodsadv.ride.physics.Assists
 import com.northwoodsadv.ride.physics.Autopilot
 import com.northwoodsadv.ride.physics.BikeSpec
@@ -10,21 +8,18 @@ import com.northwoodsadv.ride.physics.Motorcycle
 import com.northwoodsadv.ride.physics.RiderInput
 import com.northwoodsadv.ride.route.RouteTracker
 import org.junit.Test
-import java.io.File
 import kotlin.test.assertTrue
 
 /**
- * Builds the world for a bundled route (downloading real elevation data) and lets the autopilot
- * ride it. Needs network access the first time, so it only runs with NWADV_RIDE_TEST=<route file>.
+ * Builds the world for a generated route and lets the autopilot ride it. Slow, so it only runs
+ * with NWADV_RIDE_TEST=<route: "sampler" or a seed>.
  */
 class RideSimTest {
     @Test fun autopilotRidesRoute() {
         val routeName = System.getenv("NWADV_RIDE_TEST") ?: return
         GdxNativesLoader.load()
-        val file = File("../assets/routes/$routeName")
-        val gpx = GpxParser.parse(file.readText())
         val t0 = System.nanoTime()
-        val world = WorldBuilder(DiskCache(File("build/ride-cache"))).build(gpx) { stage, f -> if (f == 0f) println("  $stage") }
+        val world = WorldBuilder().build(TestRoutes.params(routeName)) { stage, f -> if (f == 0f) println("  $stage") }
         println("world built in %.1f s: %d roads, notes=%s".format((System.nanoTime() - t0) / 1e9, world.roads.size, world.notes))
 
         val bike = Motorcycle(com.northwoodsadv.ride.bikes.Bikes.byId(System.getenv("NWADV_BIKE")).spec, world.ground)

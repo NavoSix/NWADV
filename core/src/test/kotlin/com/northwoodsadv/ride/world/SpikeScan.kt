@@ -1,10 +1,7 @@
 package com.northwoodsadv.ride.world
 
 import com.badlogic.gdx.utils.GdxNativesLoader
-import com.northwoodsadv.ride.data.DiskCache
-import com.northwoodsadv.ride.geo.GpxParser
 import org.junit.Test
-import java.io.File
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -14,8 +11,7 @@ class SpikeScan {
     @Test fun scan() {
         val routeName = System.getenv("NWADV_SPIKES") ?: return
         GdxNativesLoader.load()
-        val gpx = GpxParser.parse(File("../assets/routes/$routeName").readText())
-        val world = WorldBuilder(DiskCache(File("build/ride-cache"))).build(gpx)
+        val world = WorldBuilder().build(TestRoutes.params(routeName))
         val g = world.ground
         val tmp = DoubleArray(3)
         var worst = 0.0; var count = 0

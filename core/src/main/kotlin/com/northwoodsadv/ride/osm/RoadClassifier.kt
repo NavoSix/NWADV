@@ -25,6 +25,8 @@ class RoadSpec(
     /** A New England covered bridge (bridge=covered), and the bridge's own name if it has one. */
     val covered: Boolean = false,
     val bridgeName: String? = null,
+    /** Chance of a hero section in each stretch of a Class VI road (see [com.northwoodsadv.ride.world.HeroSections]). */
+    val heroChance: Double = com.northwoodsadv.ride.world.HeroSections.CHANCE,
 ) {
     val isClassVI get() = kind == RoadKind.CLASS_VI || kind == RoadKind.TRAIL
 }
@@ -79,7 +81,8 @@ object RoadClassifier {
         val width = width(t, hw, kind)
         val covered = bridge && (t["bridge"] == "covered" || t["covered"] == "yes")
         val bridgeName = t["bridge:name"] ?: t["name"]?.takeIf { "bridge" in it.lowercase() }
-        return RoadSpec(kind, surface, width, roughness, name, bridge, ford, tunnel, covered, bridgeName)
+        val hero = t["nwadv:hero"]?.toDoubleOrNull()?.coerceIn(0.0, 1.0) ?: com.northwoodsadv.ride.world.HeroSections.CHANCE
+        return RoadSpec(kind, surface, width, roughness, name, bridge, ford, tunnel, covered, bridgeName, hero)
     }
 
     fun isClassVI(t: Map<String, String>): Boolean {

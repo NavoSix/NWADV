@@ -74,7 +74,7 @@ object HeroSections {
         val span = length / n
         val out = ArrayList<HeroSection>()
         for (k in 0 until n) {
-            if (Noise.rand(k, 0, hs) > CHANCE) continue
+            if (Noise.rand(k, 0, hs) >= spec.heroChance) continue
             val len = 190.0 + 130.0 * Noise.rand(k, 1, hs)
             val lo = k * span + MARGIN; val hi = (k + 1) * span - MARGIN - len
             if (hi < lo && !(n == 1 && length - 2 * MARGIN >= len)) continue

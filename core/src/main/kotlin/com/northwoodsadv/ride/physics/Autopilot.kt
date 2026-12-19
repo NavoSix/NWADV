@@ -76,6 +76,8 @@ class Autopilot(private val route: Polyline, private val ground: Ground) {
         // speed on a climb as well as a big twin does.
         throttleTrim = (throttleTrim + err * 0.004).coerceIn(-0.2, 0.6)
         input.throttle = (0.2 + throttleTrim + err * 0.25).coerceIn(0.0, 1.0)
+        // Rolls off when the front goes light at speed: a floating front wheel can't steer.
+        if (u > 8 && bike.fzF < LIGHT_FRONT) input.throttle *= 0.4
         input.frontBrake = if (err < -1.5) ((-err - 1.5) * 0.12).coerceIn(0.0, 0.7) else 0.0
         input.rearBrake = input.frontBrake * 0.5
         val rough = ground.roads.getOrNull(bike.sampleF.road)?.spec?.isClassVI == true || !bike.sampleF.onRoad
@@ -97,4 +99,8 @@ class Autopilot(private val route: Polyline, private val ground: Ground) {
 
     private fun wrap(a: Double): Double { var d = a; while (d > PI) d -= 2 * PI; while (d < -PI) d += 2 * PI; return d }
 
+    private companion object {
+        /** Front wheel load (N) below which the front is all but off the ground. */
+        const val LIGHT_FRONT = 350.0
+    }
 }

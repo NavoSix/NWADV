@@ -6,7 +6,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 
-/** Turn-by-turn style tracking of the rider's progress along the GPX route. */
+/** Turn-by-turn style tracking of the rider's progress along the route. */
 class RouteTracker(original: Polyline) {
     val route = original.resample(5.0)
     var along = 0.0; private set

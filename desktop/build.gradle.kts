@@ -4,7 +4,6 @@ plugins {
 }
 
 val gdxVersion: String by project
-val lwjglVersion: String by project
 
 java {
     sourceCompatibility = JavaVersion.VERSION_17
@@ -21,19 +20,15 @@ dependencies {
     implementation(project(":core"))
     implementation("com.badlogicgames.gdx:gdx-backend-lwjgl3:$gdxVersion")
     implementation("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop")
-    implementation("org.lwjgl:lwjgl-tinyfd:$lwjglVersion")
-    for (os in listOf("linux", "linux-arm64", "macos", "macos-arm64", "windows")) {
-        runtimeOnly("org.lwjgl:lwjgl-tinyfd:$lwjglVersion:natives-$os")
-    }
 }
 
-// The game's assets (sample routes, engine recordings) go inside the jar, so the packaged game
+// The game's assets (engine recordings) go inside the jar, so the packaged game
 // runs from any folder; libGDX finds internal files on the classpath.
 sourceSets.main {
     resources.srcDir(rootProject.file("assets"))
 }
 tasks.processResources {
-    exclude("saved-routes/**", "cache/**", ".lwjgl/**")
+    exclude(".lwjgl/**")
 }
 
 application {

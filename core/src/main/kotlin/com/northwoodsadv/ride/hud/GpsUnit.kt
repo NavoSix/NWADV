@@ -18,7 +18,7 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * Handlebar GPS: track-up moving map with the GPX route in magenta (the way a Garmin shows it),
+ * Handlebar GPS: track-up moving map with the route in magenta (the way a Garmin shows it),
  * mapped roads styled by type, your breadcrumb trail, and the usual data fields.
  */
 class GpsUnit(private val world: World, private val tracker: RouteTracker, private val settings: Settings) {

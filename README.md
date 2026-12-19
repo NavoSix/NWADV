@@ -1,47 +1,59 @@
 # Northwoods ADV
 
-A motorcycle riding game for Android that recreates the rides the Northwoods ADV club takes around
-New Hampshire. Load a real `.gpx` file and ride it on real roads and terrain, following the route
-on a handlebar GPS. The focus is the riding: how a big adventure bike behaves on pavement, and on
-New Hampshire's unmaintained Class VI roads.
+A motorcycle riding game for Android (and Windows) about the rides the Northwoods ADV club takes
+around New Hampshire. Every route is generated from a seed and a few sliders: highway, back roads,
+gravel and rough Class VI roads through hills, villages, brooks and woods, followed on a handlebar
+GPS. The focus is the riding: how a big adventure bike behaves on pavement, and on New
+Hampshire's unmaintained Class VI roads.
 
 ## What's in this first version
 
-**Real maps**
-- **Roads** come from OpenStreetMap (Overpass API), fetched along your route: highways, back
-  roads, gravel roads, logging and jeep tracks, trails, plus streams, lakes, fields and wetlands.
-  Surfaces and widths come from OSM tags.
-- **Class VI detection.** Roads count as unmaintained when any of these is true: tagged
-  `highway=track`; an explicit `class`/`legal` tag with value `VI`/`6`; maintenance tags; poor
-  `tracktype`/`smoothness`; or "Class VI" in the name or notes.
-- **Terrain** comes from USGS 3DEP elevation (AWS Terrain Tiles): roughly 7 m detail along your
-  route and coarser tiles around it. Roads are graded into the terrain, with ditches, crowns and
-  bridges.
+**Routes** (`gen/`)
+- **The Northwoods Sampler.** The ride that comes with the game: five miles of everything. It
+  sets out on a highway through a village and over a river bridge, turns onto gravel, then into a
+  rough Class VI road with hero sections and a ford, and comes back out over gravel and pavement.
+- **Route generator.** Make your own from a seed and sliders, with a map of the route and its
+  elevation profile as you go:
+  - **Length:** 2 to 30 miles.
+  - **Pavement** and **Class VI:** the share of each, with gravel making up the rest.
+  - **Hills:** from flat to steep, both the road grades and the hills around them.
+  - **Twists:** from straight to tight.
+  - **Water:** brooks, fords, ponds, and a river under a bridge.
+  - **Heroes:** how many hero sections the Class VI roads get.
+  - **Villages:** side roads with houses and farms, churches, stores, historical markers, and
+    landmarks to find.
+- **Seeds.** The same seed and sliders always make the same route, so a friend can ride yours:
+  read them the seed and settings. *Random* rolls a new one; < and > step through them. Your last
+  few routes stay on the main menu.
+- **How a route is laid out.** A string of named roads: out along pavement, onto gravel, into
+  the Class VI and back out, in the shares the sliders ask for (longer routes go round more than
+  once). Where the route turns onto the next road, the road it leaves carries on past the
+  junction. Rougher roads bend tighter and more often, highways sweep, and the route never
+  comes back across itself. The land is shaped around it: roads climb at grades their kind can
+  manage (highways about 6%, Class VI up to 17% and more in a hero section), with hills and
+  ridges rising away from them, channels where brooks run, the land falling away below
+  overlooks, and level beds under ponds.
 - **Earthworks.** Where a road runs across a hillside it is cut into it: a steep bank of bare
   soil on the uphill side (blasted rock cuts in places on maintained roads) and a built-up fill
-  slope on the downhill side.
+  slope on the downhill side. Bridges span between their ends; brooks are piped under
+  maintained roads and forded on Class VI.
 - **Banked corners.** Paved and gravel roads are banked through their bends, more on the faster
   roads.
 - **Woods.** In stretches of back road and Class VI the canopy closes overhead: roadside trees
   lean out over the road and the light under them is dappled shade.
-- **Unmapped sections.** Any part of your GPX that isn't on a mapped road is ridden as an
-  unmaintained trail. Short stretches where the track just cuts a junction corner are ignored.
 
 **Along the road** (`world/SceneryBuilder.kt`, drawn by `render/SceneryMesh.kt`)
-- **Intersections.** The junctions where mapped roads meet are found from the map, so the real
-  intersections a route passes through look like themselves.
+- **Intersections.** Where roads meet, the junction looks like one.
   - Lesser roads get a stop sign and a painted stop line, and the lines on the road break where
     another road comes in.
   - Green street-name blades show both road names ("BEAR NOTCH RD").
   - The GPS names the road you turn onto ("Left onto Bear Notch Road"). Where the route changes
     road at a junction without much of a bend, the GPS tells you too ("Continue onto ...").
-- **Buildings.** Real OpenStreetMap building footprints along the route, each with a lawn
+- **Buildings.** Houses and farms where the side roads say people live, each with a lawn
   cleared from the woods and a driveway and mailbox: houses in New England colours, red barns
-  (some with gambrel roofs), silos, sheds, white steepled churches, and stores with their name
-  across the front.
-  - Where the map has no buildings, houses and farms are placed where the side roads say people
-    live. Farms come with a farmhouse, barn, silo, hay bales, a board or rail fence along the
-    road, and a stone wall at the back of the field.
+  (some with gambrel roofs), silos, sheds, and a white steepled church in each village. Farms
+  come with a farmhouse, barn, silo, hay bales, a board or rail fence along the road, and a stone
+  wall at the back of the field.
 - **Roadside.**
   - Guard rails on high fills and over water, and railings on bridges.
   - Stone walls and fences where fields meet the road, and old stone walls running through the
@@ -52,18 +64,15 @@ New Hampshire's unmaintained Class VI roads.
 - **Landmarks.** Each one is named on the GPS map, and a card names it as you ride past.
   - Viewpoints, with the view cleared below them and a "Scenic view" sign.
   - Named boulders and other big glacial erratics in the woods.
-  - Churches, monuments, New Hampshire historical markers, fire towers, waterfalls and other
-    attractions.
-  - Covered bridges (`bridge=covered`), housed in barn-red walls and a roof you ride through.
-  - Peaks on the map, and any waypoints in your GPX file (the club's lunch stop, a gas
-    station), with a brown sign by the road.
+  - Churches and general stores, New Hampshire historical markers, fire towers and waterfalls.
+  - Covered bridges, housed in barn-red walls and a roof you ride through.
 - **Solid.** Buildings, silos, towers and big boulders stop the bike, just as trees do.
-- **Ride setup.** Choosing a route (a sample, your own GPX, or one opened from another app)
-  leads to the ride setup: the riding assists (difficulty, steering, ABS, traction and wheelie
+- **Ride setup.** Choosing a route (the Sampler, one from the generator, or one of your recent
+  routes) leads to the ride setup: the riding assists (difficulty, steering, ABS, traction and wheelie
   control, gears, walking pace) on one tab and the conditions (season, start time, time speed)
   on the other, then *Confirm and start*. The choices are remembered for the next ride.
 - **Saved progress.** Close the game (or go back to the menu) part way along a route and the
-  next time you open that route you pick up where you left off: the route list shows where
+  next time you open that route you pick up where you left off: the main menu shows where
   you'll continue. *Back to start of route* in the pause menu starts it over, and finishing the
   route clears it.
 - **Day and night.** The sun follows its real path over northern New Hampshire for the season,
@@ -73,17 +82,14 @@ New Hampshire's unmaintained Class VI roads.
   ride.
 - **Headlights.** Each bike throws its own beam (the GS with its auxiliary lights is the
   brighter). Toggle them with the Lights button or L.
-- **Offline after first load.** Everything downloaded is cached, so a ride works without a
-  connection the next time.
+- **Offline.** Nothing is downloaded: every route is made on the device.
 
-**GPX and GPS**
+**GPS**
 - **Collapsible.** Hide the map to a one-line next-turn strip with the Hide button.
-- **Loading.** Open GPX tracks or routes from the in-app picker, or straight from email, Drive or
-  a file manager with *Open with* or *Share*.
 - **GPS display.** A track-up moving map with your route in magenta, roads styled by type (Class
   VI dashed brown), and your breadcrumb trail.
-- **Directions and data.** Next turn and its distance (with the road name at real
-  intersections), an off-route warning, distance remaining, elevation, heading and odometer.
+- **Directions and data.** Next turn and its distance (with the name of the road you turn
+  onto), an off-route warning, distance remaining, elevation, heading and odometer.
   Landmarks show on the map.
 
 **Physics** (`core/src/main/kotlin/.../physics`)
@@ -240,9 +246,8 @@ aired-down tyres.
    install. Windows SmartScreen may say "Windows protected your PC" because the app isn't signed:
    click *More info*, then *Run anyway*.
 
-Ride with the keyboard (see Controls). Open your club's GPX files with
-*Load GPX file...*; they're remembered in `%USERPROFILE%\.nwadv`, along with the downloaded map
-data, and your settings and progress are in `%USERPROFILE%\.prefs`.
+Ride with the keyboard (see Controls). Your settings, routes and progress are kept in
+`%USERPROFILE%\.prefs`.
 
 ## Building
 
@@ -251,24 +256,20 @@ nwadv-android*). To build locally you need JDK 17+ and the Android SDK:
 
     ./gradlew :core:test                 # physics and data tests
     ./gradlew :android:assembleDebug     # APK in android/build/outputs/apk/debug
-    ./gradlew :desktop:run --args="path/to/ride.gpx"   # desktop version for development
+    ./gradlew :desktop:run                             # desktop version for development
+    ./gradlew :desktop:run --args="--seed 48213 --miles 12"   # straight into a generated route
 
-Desktop development flags include `--osm-file <saved Overpass JSON>` (use a saved map
-download instead of the network) and `--dump-scenery` (print what was placed along the route).
+Desktop development flags include `--sampler` (ride the Northwoods Sampler), `--seed <n>` with
+`--miles`, `--pavement`, `--classvi`, `--hills`, `--twists`, `--water`, `--heroes` and
+`--villages` (0 to 1), `--generator` (open the route generator) and `--dump-scenery` (print what
+was placed along the route).
 
 The Android module is only included when an Android SDK is found, so the game code can still be
 built and tested without one.
 
 ### Layout
 
-- `core/`: all game code (Kotlin, libGDX): map data, terrain, physics, rendering, HUD
-- `android/`: Android launcher (GPX file picker, "Open with", vibration)
-- `desktop/`: desktop launcher for development
-- `assets/routes/`: two sample routes (an approximate Kancamagus Highway and a generated Class
-  VI practice trail; see `tools/sample-routes`). Ride your own club GPX files for the real thing.
-
-## Data sources
-
-- Roads, water, land cover, buildings and landmarks: (c) OpenStreetMap contributors, ODbL.
-  Downloaded at runtime through the Overpass API.
-- Elevation: USGS 3D Elevation Program, via the AWS Terrain Tiles open dataset.
+- `core/`: all game code (Kotlin, libGDX): route generator (`gen/`), world, terrain, physics,
+  rendering, HUD
+- `android/`: Android launcher (vibration)
+- `desktop/`: desktop launcher (also packaged for Windows)

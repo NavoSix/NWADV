@@ -35,7 +35,7 @@ class SceneryTest {
     )
 
     private fun build(roads: List<Road>, route: Polyline): Pair<Scenery, SceneryBuilder> {
-        val b = SceneryBuilder(Ground(elevation, roads), OsmData.EMPTY, proj, route, emptyList())
+        val b = SceneryBuilder(Ground(elevation, roads), OsmData.EMPTY, proj, route)
         return b.build() to b
     }
 

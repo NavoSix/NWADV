@@ -1,118 +1,78 @@
 package com.northwoodsadv.ride.world
 
-import com.northwoodsadv.ride.data.DiskCache
-import com.northwoodsadv.ride.geo.GeoBounds
-import com.northwoodsadv.ride.geo.GpxFile
-import com.northwoodsadv.ride.geo.GpxTrack
+import com.northwoodsadv.ride.gen.GeneratedTerrain
+import com.northwoodsadv.ride.gen.RouteGenerator
+import com.northwoodsadv.ride.gen.RouteParams
+import com.northwoodsadv.ride.gen.RoutePlan
+import com.northwoodsadv.ride.geo.GeoPoint
 import com.northwoodsadv.ride.geo.LocalProjection
 import com.northwoodsadv.ride.geo.Polyline
+import com.northwoodsadv.ride.osm.OsmArea
 import com.northwoodsadv.ride.osm.OsmData
-import com.northwoodsadv.ride.osm.Overpass
+import com.northwoodsadv.ride.osm.OsmNode
+import com.northwoodsadv.ride.osm.OsmWay
 import com.northwoodsadv.ride.osm.RoadClassifier
-import com.northwoodsadv.ride.osm.RoadKind
 import com.northwoodsadv.ride.osm.RoadSpec
-import com.northwoodsadv.ride.terrain.DemElevation
-import com.northwoodsadv.ride.terrain.DemLoader
-import com.northwoodsadv.ride.terrain.Elevation
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
-/** Everything needed to ride one GPX route. */
+/** Everything needed to ride one generated route. */
 class World(
     val name: String,
     val proj: LocalProjection,
     val route: Polyline,
     val ground: Ground,
-    val gpx: GpxFile,
+    val plan: RoutePlan,
     val notes: List<String>,
     val spawnX: Double,
     val spawnY: Double,
     val spawnHeading: Double,
 ) {
     val roads get() = ground.roads
+    val params: RouteParams get() = plan.params
 }
 
 /**
- * Builds a [World] from a GPX file: downloads (or reads cached) elevation tiles and OpenStreetMap
- * data around the route, then assembles roads, streams and land cover. Runs on a worker thread.
+ * Builds a [World] from [RouteParams]: lays the route out ([RouteGenerator]), shapes the land
+ * around it ([GeneratedTerrain]), then assembles roads, streams, ponds, houses and landmarks.
+ * Nothing is downloaded. Runs on a worker thread.
  */
-class WorldBuilder(private val cache: DiskCache) {
+class WorldBuilder {
     fun interface Progress { fun update(stage: String, fraction: Float) }
 
-    fun build(gpx: GpxFile, progress: Progress = Progress { _, _ -> }): World {
-        val notes = ArrayList<String>()
-        val points = gpx.ridePoints
-        val bounds = GeoBounds.of(points)
-        val proj = LocalProjection(bounds.center)
-        val route = Polyline.from(points, proj).rounded(5.0)
+    fun build(params: RouteParams, progress: Progress = Progress { _, _ -> }): World {
+        progress.update("Laying out the route", 0f)
+        return build(RouteGenerator.plan(params), progress)
+    }
 
-        // --- elevation ---------------------------------------------------------------------
-        val knownEle = points.map { it.ele }.filter { !it.isNaN() }
-        val elevation = DemElevation(proj, fallbackHeight = if (knownEle.isEmpty()) 200.0 else knownEle.average())
-        val dem = DemLoader(cache)
-        val coarse = dem.boundsTiles(bounds.expandMeters(8000.0), elevation.coarseZoom)
-        val fine = dem.corridorTiles(route, proj, elevation.fineZoom, 1600.0)
-        val total = coarse.size + fine.size
-        progress.update("Downloading terrain", 0f)
-        val r1 = dem.load(coarse, elevation) { d, _ -> progress.update("Downloading terrain", d.toFloat() / total) }
-        val r2 = dem.load(fine, elevation) { d, _ -> progress.update("Downloading terrain", (coarse.size + d).toFloat() / total) }
-        if (r1.failed + r2.failed > 0) {
-            notes += "${r1.failed + r2.failed} of $total terrain tiles unavailable (${r2.firstError ?: r1.firstError})" +
-                if (r1.loaded + r2.loaded == 0) "; terrain is flat." else "."
-        }
+    fun build(plan: RoutePlan, progress: Progress = Progress { _, _ -> }): World {
+        val proj = LocalProjection(ORIGIN)
+        val route = plan.route
+        progress.update("Shaping the land", 0.05f)
+        val elevation = GeneratedTerrain(plan) { f -> progress.update("Shaping the land", 0.05f + 0.45f * f) }
+        val osm = toOsm(plan, proj)
 
-        // --- OpenStreetMap -------------------------------------------------------------------
-        progress.update("Downloading roads (OpenStreetMap)", 0f)
-        val osm = try {
-            Overpass(cache).fetch(points)
-        } catch (e: Exception) {
-            notes += "Couldn't download OpenStreetMap roads (${e.message ?: e.javaClass.simpleName}). Your GPX track is used as the road."
-            OsmData.EMPTY
-        }
-
-        progress.update("Building roads", 0.2f)
+        progress.update("Building roads", 0.5f)
         val roads = ArrayList<Road>()
         val pieces = ArrayList<Triple<Long, RoadSpec, Polyline>>()
         for (w in osm.ways) {
             val spec = RoadClassifier.classify(w.tags) ?: continue
             val xs = DoubleArray(w.points.size) { proj.east(w.points[it].lon) }
             val ys = DoubleArray(w.points.size) { proj.north(w.points[it].lat) }
-            val rounded = Polyline(xs, ys).rounded()
-            for (line in Road.splitLong(rounded.xs, rounded.ys)) if (line.length > 1.0) pieces += Triple(w.id, spec, line)
+            for (line in Road.splitLong(xs, ys)) if (line.length > 1.0) pieces += Triple(w.id, spec, line)
         }
         val carryOn = continuations(pieces.map { it.third })
         for ((k, pc) in pieces.withIndex()) roads += Road(pc.first, pc.second, pc.third, elevation, carryOn[k].first, carryOn[k].second)
-        val osmRoadCount = roads.size
-
-        // GPX sections with no mapped road nearby become trails (unmapped Class VI, logging roads...).
-        progress.update("Matching your track to roads", 0.5f)
-        val probe = Ground(elevation, roads)
-        var trailId = -1000L
-        for (track in gpx.tracks) {
-            val line = Polyline.from(track.points, proj).rounded(5.0)
-            val spec = trackSpec(track, osmRoadCount > 0)
-            if (osmRoadCount == 0) {
-                for (piece in Road.splitLong(line.xs, line.ys)) roads += Road(trailId--, spec, piece, elevation)
-                continue
-            }
-            for (run in offRoadRuns(line, probe)) {
-                for (piece in Road.splitLong(line.xs.copyOfRange(run.first, run.last + 1), line.ys.copyOfRange(run.first, run.last + 1)))
-                    roads += Road(trailId--, spec, piece, elevation)
-            }
-        }
-        if (roads.size > osmRoadCount && osmRoadCount > 0) {
-            notes += "Parts of your track aren't on any mapped road; they're ridden as unmaintained trail."
-        }
-
         Road.connectAll(roads)
-        Road.flushWithMapped(roads) { probe.shoulder(it) }
 
         // --- water and land cover ---------------------------------------------------------------
-        progress.update("Streams, lakes and fields", 0.8f)
+        progress.update("Brooks and ponds", 0.75f)
         val streams = osm.ways.mapNotNull { w ->
             val ww = w["waterway"] ?: return@mapNotNull null
-            val width = w["width"]?.toDoubleOrNull() ?: when (ww) { "river" -> 12.0; "canal" -> 6.0; "stream" -> 2.5; else -> 1.8 }
+            val width = w["width"]?.toDoubleOrNull() ?: if (ww == "river") 10.0 else 2.5
             val xs = DoubleArray(w.points.size) { proj.east(w.points[it].lon) }
             val ys = DoubleArray(w.points.size) { proj.north(w.points[it].lat) }
             Road.splitLong(xs, ys).map { Stream(it, width, ww == "river") }
@@ -129,7 +89,7 @@ class WorldBuilder(private val cache: DiskCache) {
         // Buildings, walls, fences, signs and landmarks beside the roads; their lawns, fields and
         // driveways then become part of the ground itself.
         progress.update("Houses, walls and landmarks", 0.9f)
-        val sceneryBuilder = SceneryBuilder(Ground(elevation, roads, streams, Landcover(areas)), osm, proj, route, gpx.waypoints)
+        val sceneryBuilder = SceneryBuilder(Ground(elevation, roads, streams, Landcover(areas)), osm, proj, route)
         val scenery = sceneryBuilder.build()
         roads += sceneryBuilder.driveways
         val ground = Ground(elevation, roads, streams, Landcover(areas + sceneryBuilder.clearings))
@@ -142,6 +102,7 @@ class WorldBuilder(private val cache: DiskCache) {
             for (k in PropKind.values()) scenery.props.filter { it.kind == k }.take(4).forEach { p ->
                 route.project(p.x, p.y, 0.0, Double.MAX_VALUE, o); println("  $k at route %.0f m, %.0f m off".format(o[0], o[1]))
             }
+            for (r in roads) for (h in r.heroes) println("  hero section on ${r.spec.name} at %.0f-%.0f m along it%s".format(h.s0, h.s1, if (h.hasWater) ", with a ford" else ""))
         }
 
         val tmp = DoubleArray(3)
@@ -149,24 +110,28 @@ class WorldBuilder(private val cache: DiskCache) {
         val ahead = route.pointAt(minOf(25.0, route.length), DoubleArray(3))
         val heading = atan2(ahead[1] - tmp[1], ahead[0] - tmp[0])
         progress.update("Ready", 1f)
-        return World(gpx.name, proj, route, ground, gpx, notes, tmp[0], tmp[1], heading)
-    }
-
-    /** Surface for GPX sections without OSM roads, from the GPX <type> if the file has one. */
-    private fun trackSpec(t: GpxTrack, haveOsm: Boolean): RoadSpec {
-        val type = (t.type ?: "").lowercase().replace(" ", "").replace("_", "")
-        return when {
-            "paved" in type || "asphalt" in type -> RoadSpec(RoadKind.MINOR, Surface.ASPHALT, 6.0, 0.12, t.name)
-            "gravel" in type || "dirtroad" in type -> RoadSpec(RoadKind.GRAVEL, Surface.GRAVEL_PACKED, 5.0, 0.25, t.name)
-            "classvi" in type || "class6" in type || "unmaintained" in type || "jeep" in type ->
-                RoadSpec(RoadKind.CLASS_VI, Surface.DIRT, 3.2, 0.65, t.name)
-            "trail" in type || "singletrack" in type || "ohrv" in type -> RoadSpec(RoadKind.TRAIL, Surface.DIRT, 1.8, 0.7, t.name)
-            haveOsm -> RoadSpec(RoadKind.CLASS_VI, Surface.DIRT, 3.2, 0.6, t.name)
-            else -> RoadSpec(RoadKind.GRAVEL, Surface.GRAVEL_PACKED, 5.0, 0.3, t.name)
-        }
+        return World(plan.params.title, proj, route, ground, plan, emptyList(), tmp[0], tmp[1], heading)
     }
 
     companion object {
+        /** Where generated routes sit on the globe (for the sun's path and saved positions): the White Mountains. */
+        val ORIGIN = GeoPoint(44.05, -71.45)
+
+        /** The plan as map data, in the form the road classifier and scenery builder read. */
+        fun toOsm(plan: RoutePlan, proj: LocalProjection): OsmData {
+            fun geo(xs: DoubleArray, ys: DoubleArray) = xs.indices.map { proj.toGeo(xs[it], ys[it]) }
+            val ways = plan.ways.map { OsmWay(it.id, it.tags, geo(it.xs, it.ys)) }
+            val areas = plan.ponds.map { p ->
+                val ring = (0..p.radii.size).map { k ->
+                    val a = (k % p.radii.size) * 2 * PI / p.radii.size
+                    proj.toGeo(p.cx + cos(a) * p.radii[k % p.radii.size], p.cy + sin(a) * p.radii[k % p.radii.size])
+                }
+                OsmArea(p.id, mapOf("natural" to "water", "name" to p.name), listOf(ring), emptyList())
+            }
+            val nodes = plan.nodes.map { OsmNode(it.id, it.tags, proj.toGeo(it.x, it.y)) }
+            return OsmData(ways, areas, nodes)
+        }
+
         /**
          * For each line, where its road carries on past its start and its end: the line that
          * continues from that end (an endpoint within 1.5 m, heading on within 50 degrees),
@@ -225,50 +190,6 @@ class WorldBuilder(private val cache: DiskCache) {
         }
 
         /**
-         * Index ranges of a GPX line (evenly resampled) that are NOT riding along a mapped
-         * road. Being near a road isn't enough: the track has to run alongside it (within ~10 m
-         * and heading the same way) for at least 80 m. So crossing a road, or passing close to
-         * one, keeps the trail continuous. Ranges overlap 30 m into the roads they join.
-         */
-        fun offRoadRuns(line: Polyline, ground: Ground): List<IntRange> {
-            val n = line.size
-            if (n < 2) return emptyList()
-            val spacing = (line.length / (n - 1)).coerceAtLeast(0.5)
-            val follows = BooleanArray(n)
-            val hit = DoubleArray(2)
-            for (i in 0 until n) {
-                val a = maxOf(0, i - 1); val b = minOf(n - 1, i + 1)
-                val hdg = atan2(line.ys[b] - line.ys[a], line.xs[b] - line.xs[a])
-                if (ground.nearestRoad(line.xs[i], line.ys[i], 25.0, hit) && hit[0] < 10.0) {
-                    var d = abs(hdg - hit[1]) % PI
-                    if (d > PI / 2) d = PI - d
-                    follows[i] = d < Math.toRadians(30.0)
-                }
-            }
-            // Short "following" stretches are just crossings or brushes past a road.
-            var i = 0
-            while (i < n) {
-                if (!follows[i]) { i++; continue }
-                var j = i
-                while (j < n && follows[j]) j++
-                if (j - i < (80.0 / spacing).toInt()) for (k in i until j) follows[k] = false
-                i = j
-            }
-            val out = ArrayList<IntRange>()
-            i = 0
-            while (i < n) {
-                if (follows[i]) { i++; continue }
-                var j = i
-                while (j < n && !follows[j]) j++
-                val pad = (30.0 / spacing).toInt()
-                val a = maxOf(0, i - pad); val b = minOf(n - 1, j - 1 + pad)
-                if (b > a) out += a..b
-                i = j
-            }
-            return out
-        }
-
-        /**
          * Development: system property nwadv.devStreams = comma-separated route distances, each
          * gets a straight 3 m stream across the route (for checking fords without map data).
          */
@@ -283,19 +204,5 @@ class WorldBuilder(private val cache: DiskCache) {
             }
         }
 
-        /** A world without any downloads, for tests and the offline demo. */
-        fun offline(gpx: GpxFile, elevation: (LocalProjection) -> Elevation): World {
-            val points = gpx.ridePoints
-            val proj = LocalProjection(GeoBounds.of(points).center)
-            val route = Polyline.from(points, proj).rounded(5.0)
-            val elev = elevation(proj)
-            val roads = gpx.tracks.flatMapIndexed { i, t ->
-                val line = Polyline.from(t.points, proj).rounded(5.0)
-                Road.splitLong(line.xs, line.ys).map { Road(-1000L - i, WorldBuilder(DiskCache(java.io.File("."))).trackSpec(t, false), it, elev) }
-            }
-            val tmp = DoubleArray(3); route.pointAt(0.0, tmp)
-            val ahead = route.pointAt(minOf(25.0, route.length), DoubleArray(3))
-            return World(gpx.name, proj, route, Ground(elev, roads, HeroSections.streams(roads)), gpx, emptyList(), tmp[0], tmp[1], atan2(ahead[1] - tmp[1], ahead[0] - tmp[0]))
-        }
     }
 }

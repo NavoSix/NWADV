@@ -1,17 +1,13 @@
 package com.northwoodsadv.ride.world
 
 import com.badlogic.gdx.utils.GdxNativesLoader
-import com.northwoodsadv.ride.data.DiskCache
-import com.northwoodsadv.ride.geo.GpxParser
 import org.junit.Test
-import java.io.File
 
 class ProfileDump {
     @Test fun dump() {
         val routeName = System.getenv("NWADV_PROFILE") ?: return
         GdxNativesLoader.load()
-        val gpx = GpxParser.parse(File("../assets/routes/$routeName").readText())
-        val world = WorldBuilder(DiskCache(File("build/ride-cache"))).build(gpx)
+        val world = WorldBuilder().build(TestRoutes.params(routeName))
         val road = world.roads[0]
         val gs = GroundSample()
         val tmp = DoubleArray(3)

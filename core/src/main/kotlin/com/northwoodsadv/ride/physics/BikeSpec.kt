@@ -36,9 +36,9 @@ class BikeSpec(
     val frontSpring: Double = 15_500.0,
     val rearSpring: Double = 16_500.0,
     val frontCompDamp: Double = 850.0,
-    val frontRebDamp: Double = 1_550.0,
+    val frontRebDamp: Double = 2_050.0,
     val rearCompDamp: Double = 900.0,
-    val rearRebDamp: Double = 1_550.0,
+    val rearRebDamp: Double = 2_050.0,
 
     /** Engine torque curve (rpm -> N m at the crank). */
     val torqueRpm: DoubleArray = doubleArrayOf(1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6250.0, 7500.0, 8500.0, 9500.0),
@@ -81,4 +81,7 @@ class BikeSpec(
 
     /** Engine braking / pumping losses with the throttle shut. */
     fun engineDrag(rpm: Double) = 12.0 + rpm * 0.0032
+
+    /** Throttle that just holds idle against the engine's own drag (the idle air screw's opening). */
+    val idleThrottle: Double get() = engineDrag(idleRpm) / (engineTorque(idleRpm) + engineDrag(idleRpm))
 }

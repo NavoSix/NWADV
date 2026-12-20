@@ -341,8 +341,17 @@ class Motorcycle(val spec: BikeSpec, private val ground: Ground) {
         // torque is capped instead (what a rider feathering the clutch does).
         if (clutchLocked) thr = min(thr, tcFactor)
         val rpmNow = engineOmega * 60 / (2 * PI)
+        // Near idle the throttle opens on top of the idle air: any opening revs the engine (so a
+        // crack of throttle at walking pace pulls the auto clutch in), fading out by 1.6x idle so
+        // a closed throttle still brakes on the overrun.
+        val idleOpen = spec.idleThrottle * (1 - Noise.smoothstep(spec.idleRpm, spec.idleRpm * 1.6, rpmNow))
+        // And at low revs a small opening fills the cylinder: torque comes in steeply off idle
+        // (a fifth of the throttle gives about half the torque there), evening out by mid revs.
+        val k = 1 + 2.5 * (1 - Noise.smoothstep(spec.idleRpm, spec.redlineRpm * 0.5, rpmNow))
+        val thrMap = 1 - Math.pow(1 - thr.coerceIn(0.0, 1.0), k)
+        val thrE = idleOpen + thrMap * (1 - idleOpen)
         var engT = if (rpmNow >= spec.redlineRpm) -spec.engineDrag(rpmNow)
-        else thr * spec.engineTorque(rpmNow) - (1 - thr) * spec.engineDrag(rpmNow)
+        else thrE * spec.engineTorque(rpmNow) - (1 - thrE) * spec.engineDrag(rpmNow)
         // Idle governor (only with the clutch slipping / in neutral; lugging the engine below idle
         // in gear makes the auto clutch let go instead).
         if (rpmNow < spec.idleRpm && !clutchLocked) engT = max(engT, (spec.idleRpm - rpmNow) * 0.15)
@@ -367,7 +376,8 @@ class Motorcycle(val spec: BikeSpec, private val ground: Ground) {
         } else {
             // Slipping clutch (centrifugal-style auto clutch engages with revs). Engine and wheel
             // are coupled through a 16:1 ratio, so the clutch is solved implicitly with the tyre.
-            val engage = if (ratio == 0.0) 0.0 else Noise.smoothstep(spec.idleRpm * 1.1, spec.idleRpm + spec.redlineRpm * 0.17, rpmNow)
+            // Bites just above idle, so a crack of throttle creeps the bike over rocks.
+            val engage = if (ratio == 0.0) 0.0 else Noise.smoothstep(spec.idleRpm * 1.05, spec.idleRpm + spec.redlineRpm * 0.12, rpmNow)
             val slip0 = engineOmega - omegaR * ratio
             val cmax = min(200.0 * engage, tcClutchCap) * wheelieFactor
             val th = tanh(slip0 / CLUTCH_SLIP)
@@ -581,13 +591,16 @@ class Motorcycle(val spec: BikeSpec, private val ground: Ground) {
     }
 
     /**
-     * Digressive damping: firm at low shaft speed (chassis control), blowing off at high shaft
-     * speed so sharp hits like washboard, rocks and roots don't get transmitted to the chassis.
+     * Compression is digressive: firm at low shaft speed (chassis control), blowing off at high
+     * shaft speed so sharp hits like washboard, rocks and roots don't get transmitted to the
+     * chassis. Rebound stays firm (only easing a little at speed), so the energy a hit puts into
+     * the spring doesn't come straight back out and pogo the bike off the next rock.
      */
     private fun damper(v: Double, c: Double): Double {
         val av = abs(v)
         val knee = 0.15
-        val f = if (av < knee) c * av else c * knee + c * 0.15 * (av - knee)
+        val tail = if (v > 0) 0.15 else 0.7
+        val f = if (av < knee) c * av else c * knee + c * tail * (av - knee)
         return f * sign(v)
     }
 

@@ -453,16 +453,17 @@ internal class SceneryMesh(private val ground: Ground, private val baseH: Double
                 text(m, p.text.drop(2), 0.008, 0.0, 1.66, 0.03, black)
             }
             PropKind.STREET_SIGN -> streetSign(m, p, d)
-            PropKind.BROWN_SIGN, PropKind.HISTORIC_MARKER -> {
+            PropKind.BROWN_SIGN, PropKind.HISTORIC_MARKER, PropKind.TOWN_SIGN -> {
+                val town = p.kind == PropKind.TOWN_SIGN
                 val lines = p.text.map { PixelFont.signName(it) }
                 val widest = lines.maxOfOrNull { PixelFont.width(it) } ?: 10
                 val px = if (p.kind == PropKind.HISTORIC_MARKER) 0.04 else 0.045
                 val hw = max(0.5, widest * px / 2 + 0.15)
                 val hh = lines.size * (PixelFont.H + 2) * px / 2 + 0.12
                 val cy = 1.4 + hh
-                val face = if (p.kind == PropKind.HISTORIC_MARKER) MeshBuilder.color(0x1e4a2e) else MeshBuilder.color(0x5a3a22)
-                val ink = if (p.kind == PropKind.HISTORIC_MARKER) MeshBuilder.color(0xece0b0) else MeshBuilder.color(0xf0ece0)
-                val wood = MeshBuilder.color(0x5a4a3a)
+                val face = MeshBuilder.color(when { town -> 0x1d6b3c; p.kind == PropKind.HISTORIC_MARKER -> 0x1e4a2e; else -> 0x5a3a22 })
+                val ink = MeshBuilder.color(when { town -> 0xf4f4f0; p.kind == PropKind.HISTORIC_MARKER -> 0xece0b0; else -> 0xf0ece0 })
+                val wood = if (town) MeshBuilder.color(0x8a8c90) else MeshBuilder.color(0x5a4a3a)
                 postAt(-hw * 0.7, cy + hh - 0.1, if (p.kind == PropKind.HISTORIC_MARKER) MeshBuilder.color(0x1e3a26) else wood, 0.05f)
                 postAt(hw * 0.7, cy + hh - 0.1, if (p.kind == PropKind.HISTORIC_MARKER) MeshBuilder.color(0x1e3a26) else wood, 0.05f)
                 board(-hw, hw, cy - hh, cy + hh, face)

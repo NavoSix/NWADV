@@ -435,7 +435,6 @@ class SceneryBuilder(
             props += Prop(kind, cx, cy, heading, hu, hv, h, seed, listOfNotNull(name), buildingColor(kind, seed), roofFor(kind, tags, seed))
             claim(cx, cy, hu + 1, hv + 1, heading)
             if (kind != PropKind.SHED && kind != PropKind.SILO) rectArea(Landcover.OPEN, cx, cy, hu + 9, hv + 9, heading)
-            if (name != null && (kind == PropKind.CHURCH || kind == PropKind.STORE)) landmarks += Landmark(name, if (church) "Church" else "Building", cx, cy)
             if (kind == PropKind.HOUSE || kind == PropKind.CHURCH || kind == PropKind.STORE) driveway(cx, cy, heading, hu, null)
         }
     }
@@ -697,8 +696,6 @@ class SceneryBuilder(
                 val xs = DoubleArray(n + 1); val ys = DoubleArray(n + 1)
                 for (k in 0..n) { r.line.pointAt(r.line.length * k / n, p); xs[k] = p[0]; ys[k] = p[1] }
                 runs += Run(RunKind.COVERED_BRIDGE, xs, ys, r.seed, r.halfWidth + ground.shoulder(r) * 0.5 + 0.4)
-                r.line.pointAt(r.line.length / 2, p)
-                landmarks += Landmark(r.spec.bridgeName ?: "Covered bridge", "Covered bridge", p[0], p[1])
             }
             return
         }
@@ -807,47 +804,63 @@ class SceneryBuilder(
         for (sp in spots) {
             val t = sp.tags
             val name = t["name"]
+            // Only towns, villages and the notable sights of the country are marked on the GPS
+            // and announced; everything else is just there to be seen as you ride by.
+            val marked = t["nwadv:marker"] == "yes" && name != null
             val seed = (sp.id xor (sp.id ushr 32)).toInt()
             when {
-                t["tourism"] == "viewpoint" -> viewpoint(sp.x, sp.y, name, seed)
+                t["place"] == "town" || t["place"] == "village" -> if (name != null) town(sp.x, sp.y, name, t["place"] == "town", seed)
+                t["tourism"] == "viewpoint" -> viewpoint(sp.x, sp.y, name, seed, marked)
                 t["natural"] == "stone" || t["natural"] == "rock" -> {
                     val size = (t["height"]?.removeSuffix("m")?.trim()?.toDoubleOrNull() ?: 5.0).coerceIn(2.0, 12.0)
-                    boulder(sp.x, sp.y, size, seed, name)
+                    boulder(sp.x, sp.y, size, seed, name, marked)
                 }
                 t["historic"] in setOf("memorial", "monument") && t["memorial"] !in setOf("plaque", "board", "blue_plaque", "stolperstein") -> {
                     val c = offRoad(sp.x, sp.y, 4.0) ?: continue
                     props += Prop(PropKind.MONUMENT, c[0], c[1], c[2], 0.7, 0.7, if (t["historic"] == "monument") 6.0 else 2.6, seed, listOfNotNull(name))
-                    if (name != null) landmarks += Landmark(name, "Monument", c[0], c[1])
                 }
                 t["historic"] != null && name != null -> {
                     // NH historical highway markers and other historic sites: a marker by the road.
                     val c = roadsideSign(sp.x, sp.y) ?: continue
                     props += Prop(PropKind.HISTORIC_MARKER, c[0], c[1], c[2], 0.05, 0.75, 2.4, seed, wrap(name, 14))
-                    landmarks += Landmark(name, "Historic site", sp.x, sp.y)
                 }
                 t["man_made"] in setOf("tower", "water_tower", "lighthouse", "windmill") -> {
                     val c = offRoad(sp.x, sp.y, 4.0) ?: continue
                     val tall = t["height"]?.removeSuffix("m")?.trim()?.toDoubleOrNull() ?: 18.0
                     props += Prop(PropKind.TOWER, c[0], c[1], c[2], 2.2, 2.2, tall.coerceIn(6.0, 40.0), seed, listOfNotNull(name))
-                    landmarks += Landmark(name ?: "Fire tower", "Tower", c[0], c[1])
                 }
                 t["waterway"] == "waterfall" || t["natural"] == "waterfall" || t["tourism"] in setOf("attraction", "museum", "picnic_site") || t["natural"] == "cave_entrance" -> {
                     if (name == null) continue
                     val c = roadsideSign(sp.x, sp.y)
                     if (c != null) props += Prop(PropKind.BROWN_SIGN, c[0], c[1], c[2], 0.05, 0.9, 2.4, seed, wrap(name, 14))
-                    landmarks += Landmark(name, if (t["waterway"] == "waterfall") "Waterfall" else "Attraction", sp.x, sp.y)
+                    if (marked) landmarks += Landmark(name, if (t["waterway"] == "waterfall") "Waterfall" else "Attraction", sp.x, sp.y)
                 }
                 t["amenity"] == "place_of_worship" && osm.buildings.isEmpty() -> {
                     val c = offRoad(sp.x, sp.y, 16.0) ?: continue
                     props += Prop(PropKind.CHURCH, c[0], c[1], c[2], 9.0, 5.5, 7.5, seed, listOfNotNull(name), 0xf4f2ea)
                     claim(c[0], c[1], 10.0, 7.0, c[2])
                     rectArea(Landcover.OPEN, c[0], c[1], 22.0, 18.0, c[2])
-                    landmarks += Landmark(name ?: "Church", "Church", c[0], c[1])
                 }
-                (t["amenity"] != null || t["shop"] != null) && name != null -> landmarks += Landmark(name, "Stop", sp.x, sp.y)
-                t["natural"] == "peak" && name != null -> landmarks += Landmark(name + (t["ele"]?.toDoubleOrNull()?.let { " (%,d ft)".format((it * 3.28084).toInt()) } ?: ""), "Peak", sp.x, sp.y)
+                t["natural"] == "peak" && marked -> landmarks += Landmark(name + (t["ele"]?.toDoubleOrNull()?.let { " (%,d ft)".format(java.util.Locale.US, (it * 3.28084).toInt()) } ?: ""), "Summit", sp.x, sp.y)
             }
         }
+    }
+
+    /**
+     * A town or village on the route: a green town-line sign on the way in and on the way out,
+     * and a landmark at its centre.
+     */
+    private fun town(x: Double, y: Double, name: String, big: Boolean, seed: Int) {
+        route.project(x, y, 0.0, Double.MAX_VALUE, routeTmp)
+        val s = routeTmp[0]
+        val reach = if (big) 520.0 else 330.0
+        for ((k, at) in listOf(s - reach, s + reach).withIndex()) {
+            if (at < 20 || at > route.length - 20) continue
+            route.pointAt(at, p)
+            val c = roadsideSign(p[0], p[1]) ?: continue
+            props += Prop(PropKind.TOWN_SIGN, c[0], c[1], c[2], 0.05, 0.9, 2.4, seed + k, wrap(name, 14))
+        }
+        landmarks += Landmark(name, if (big) "Town" else "Village", x, y)
     }
 
     private fun wrap(text: String, width: Int): List<String> {
@@ -894,7 +907,7 @@ class SceneryBuilder(
         return c
     }
 
-    private fun viewpoint(x: Double, y: Double, name: String?, seed: Int) {
+    private fun viewpoint(x: Double, y: Double, name: String?, seed: Int, marked: Boolean) {
         // Clear the view downhill: the lowest direction 200 m out.
         val h0 = elevation.height(x, y)
         var bestA = 0.0; var bestH = Double.MAX_VALUE
@@ -916,15 +929,15 @@ class SceneryBuilder(
         }
         val c = roadsideSign(x, y)
         if (c != null) props += Prop(PropKind.BROWN_SIGN, c[0], c[1], c[2], 0.05, 0.9, 2.4, seed, listOf("SCENIC", "VIEW") + (name?.let { wrap(it, 14).take(2) } ?: emptyList()))
-        landmarks += Landmark(name ?: "Scenic view", "Scenic view", x, y)
+        if (marked) landmarks += Landmark(name ?: "Scenic view", "Scenic view", x, y)
     }
 
-    private fun boulder(x: Double, y: Double, size: Double, seed: Int, name: String?) {
+    private fun boulder(x: Double, y: Double, size: Double, seed: Int, name: String?, marked: Boolean = false) {
         val c = offRoad(x, y, size * 0.7 + 2.0) ?: return
         val rad = size * (0.75 + 0.3 * Noise.rand(seed, 1, 13))
         props += Prop(PropKind.ERRATIC, c[0], c[1], Noise.rand(seed, 2, 13) * PI, rad, rad * (0.65 + 0.25 * Noise.rand(seed, 3, 13)), size, seed, listOfNotNull(name))
         if (name != null) {
-            landmarks += Landmark(name, "Boulder", c[0], c[1])
+            if (marked) landmarks += Landmark(name, "Boulder", c[0], c[1])
             val sgn = roadsideSign(c[0], c[1])
             if (sgn != null && hypot(sgn[0] - c[0], sgn[1] - c[1]) < 120) props += Prop(PropKind.BROWN_SIGN, sgn[0], sgn[1], sgn[2], 0.05, 0.9, 2.4, seed, wrap(name, 14))
         }

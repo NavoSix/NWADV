@@ -65,7 +65,12 @@ class WorldBuilder {
             for (line in Road.splitLong(xs, ys)) if (line.length > 1.0) pieces += Triple(w.id, spec, line)
         }
         val carryOn = continuations(pieces.map { it.third })
-        for ((k, pc) in pieces.withIndex()) roads += Road(pc.first, pc.second, pc.third, elevation, carryOn[k].first, carryOn[k].second)
+        // Each road samples the land along its whole length, which is most of the work of a long
+        // route (the land is made as the roads first ask for it), so they're built side by side.
+        roads += pieces.indices.toList().parallelStream().map { k ->
+            val pc = pieces[k]
+            Road(pc.first, pc.second, pc.third, elevation, carryOn[k].first, carryOn[k].second)
+        }.collect(java.util.stream.Collectors.toList())
         Road.connectAll(roads)
 
         // --- water and land cover ---------------------------------------------------------------

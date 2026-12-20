@@ -92,7 +92,10 @@ class Road(
         val f = (s / STEP).coerceIn(0.0, (bank.size - 1).toDouble())
         val i = floor(f).toInt().coerceAtMost(bank.size - 2)
         val t = f - i
-        return bank[i] * (1 - t) + bank[i + 1] * t
+        // Flat where a road ends: a junction is built level, and past the end of a road (where
+        // the next road takes over) its bank would otherwise tilt the ground into a step.
+        val ends = Noise.smoothstep(0.0, END_FLAT, s) * Noise.smoothstep(0.0, END_FLAT, line.length - s)
+        return (bank[i] * (1 - t) + bank[i + 1] * t) * ends
     }
 
     /**
@@ -223,6 +226,7 @@ class Road(
         }
 
         private const val SHORT = 70.0
+        private const val END_FLAT = 20.0
 
         /** Steepest bank on a public road (8%) and a little extra on old built-up curves. */
         const val MAX_BANK = 0.08

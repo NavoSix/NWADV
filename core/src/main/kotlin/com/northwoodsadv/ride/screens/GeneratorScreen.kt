@@ -85,6 +85,11 @@ class GeneratorScreen(private val game: NwadvGame) : ScreenAdapter() {
         if (ui.button(">", rx + rw - randW - (bw + u * 0.5f), ry - bh, bw, bh)) set(params.copy(seed = params.seed + 1))
         if (ui.button("Random", rx + rw - randW, ry - bh, randW, bh)) set(params.copy(seed = RouteParams.randomSeed()))
         ry -= bh + u
+        // One-way, or a loop back to where it starts.
+        val tw = (rw - u * 0.5f) / 2
+        if (ui.button("One-way", rx, ry - bh, tw, bh, active = !params.loop)) set(params.copy(loop = false))
+        if (ui.button("Loop", rx + tw + u * 0.5f, ry - bh, tw, bh, active = params.loop)) set(params.copy(loop = true))
+        ry -= bh + u
 
         val btnH = u * 4.6f
         val gap = u * 0.6f
@@ -98,9 +103,10 @@ class GeneratorScreen(private val game: NwadvGame) : ScreenAdapter() {
             if (nv != v) set(apply(nv))
             k++
         }
-        val span = RouteParams.MAX_MILES - RouteParams.MIN_MILES
-        slider("Length", s.distance(params.meters), (params.miles - RouteParams.MIN_MILES) / span) {
-            params.copy(miles = Math.round((RouteParams.MIN_MILES + it * span) * 2) / 2.0)
+        // Length goes up by ratios, so a quick ride and a week on the road both get room on the slider.
+        val span = Math.log(RouteParams.MAX_MILES / RouteParams.MIN_MILES)
+        slider("Length", s.distance(params.meters), Math.log(params.miles / RouteParams.MIN_MILES) / span) {
+            params.copy(miles = niceMiles(RouteParams.MIN_MILES * Math.exp(it * span)))
         }
         slider("Hills", words(params.hills, "Flat", "Rolling", "Hilly", "Steep"), params.hills) { params.copy(hills = round(it)) }
         slider("Pavement", pct(params.pavement), params.pavement) { params.copy(pavement = round(it)) }
@@ -141,6 +147,11 @@ class GeneratorScreen(private val game: NwadvGame) : ScreenAdapter() {
     private fun leave() { game.settings.generator = params; game.toMenu() }
 
     private fun round(v: Double) = Math.round(v * 20) / 20.0
+    /** Half miles on short rides, up to tens of miles on long ones. */
+    private fun niceMiles(m: Double): Double {
+        val q = when { m < 10 -> 0.5; m < 40 -> 1.0; m < 150 -> 5.0; else -> 10.0 }
+        return (Math.round(m / q) * q).coerceIn(RouteParams.MIN_MILES, RouteParams.MAX_MILES)
+    }
     private fun pct(v: Double) = "${(v * 100).toInt()}%"
     private fun words(v: Double, a: String, b: String, c: String, d: String) = when {
         v < 0.05 -> a; v < 0.4 -> b; v < 0.75 -> c; else -> d
@@ -176,11 +187,13 @@ class GeneratorScreen(private val game: NwadvGame) : ScreenAdapter() {
                     sx(p.cx + Math.cos(a1) * p.radii[(k + 1) % n]), sy(p.cy + Math.sin(a1) * p.radii[(k + 1) % n]))
             }
         }
-        // Brooks, then roads off the route.
+        // Brooks, then roads off the route (a long ride's map is too small for every bend: a point
+        // every couple of pixels).
+        val px2 = 2 / scale
         for (wy in pv.others) {
             val water = wy.tags["waterway"] != null
             sh.color = if (water) WATER else SIDE
-            line(sh, wy.xs, wy.ys, ::sx, ::sy, if (water) (if (wy.tags["waterway"] == "river") u * 0.5f else u * 0.22f) else u * 0.25f)
+            line(sh, wy.xs, wy.ys, ::sx, ::sy, if (water) (if (wy.tags["waterway"] == "river") u * 0.5f else u * 0.22f) else u * 0.25f, px2)
         }
         // The route, by leg.
         val q = DoubleArray(3)
@@ -188,7 +201,7 @@ class GeneratorScreen(private val game: NwadvGame) : ScreenAdapter() {
             sh.color = kindColor(leg.kind)
             var s = leg.s0
             plan.route.pointAt(s, q); var lx = sx(q[0]); var ly = sy(q[1])
-            val step = max(5.0, (leg.length / 200))
+            val step = max(5.0, px2)
             while (s < leg.s1) {
                 s = min(leg.s1, s + step)
                 plan.route.pointAt(s, q)
@@ -201,15 +214,24 @@ class GeneratorScreen(private val game: NwadvGame) : ScreenAdapter() {
         sh.color = HERO
         for (pts in pv.heroes) for (k in 0 until pts.size / 2 - 1)
             sh.rectLine(sx(pts[2 * k]), sy(pts[2 * k + 1]), sx(pts[2 * k + 2]), sy(pts[2 * k + 3]), u * 0.8f)
-        // Landmarks, start and finish.
-        sh.color = LANDMARK
-        for (n in plan.nodes) sh.circle(sx(n.x), sy(n.y), u * 0.35f, 8)
-        plan.route.pointAt(0.0, q)
-        sh.color = Color.WHITE; sh.circle(sx(q[0]), sy(q[1]), u * 0.75f, 12)
-        sh.color = START; sh.circle(sx(q[0]), sy(q[1]), u * 0.55f, 12)
+        // Towns and sights (the places the GPS marks), finish and start (the same place on a loop).
+        // (On a long ride's map the sights, then the villages, would crowd the route out.)
+        val sights = RouteGenerator.MARKER_GAP * scale > u * 1.5
+        val villages = 2500 * scale > u * 1.5
+        for (n in plan.nodes) {
+            if (n.tags[RouteGenerator.MARKER] == null) continue
+            val town = n.tags["place"] != null
+            if (!town && !sights || n.tags["place"] == "village" && !villages) continue
+            sh.color = if (town) Color.WHITE else LANDMARK
+            sh.circle(sx(n.x), sy(n.y), u * if (town) 0.5f else 0.35f, 10)
+        }
         plan.route.pointAt(plan.route.length, q)
         sh.color = Color.WHITE; sh.circle(sx(q[0]), sy(q[1]), u * 0.75f, 12)
         sh.color = FINISH; sh.circle(sx(q[0]), sy(q[1]), u * 0.55f, 12)
+        plan.route.pointAt(0.0, q)
+        val r = if (plan.params.loop) 0.3f else 0.55f
+        if (!plan.params.loop) { sh.color = Color.WHITE; sh.circle(sx(q[0]), sy(q[1]), u * 0.75f, 12) }
+        sh.color = START; sh.circle(sx(q[0]), sy(q[1]), u * r, 12)
         sh.end()
         Gdx.gl.glDisable(GL20.GL_SCISSOR_TEST)
         // Legend, on a backing so it reads over the map.
@@ -231,8 +253,9 @@ class GeneratorScreen(private val game: NwadvGame) : ScreenAdapter() {
         return o[1] < 1.0
     }
 
-    private fun line(sh: ShapeRenderer, xs: DoubleArray, ys: DoubleArray, sx: (Double) -> Float, sy: (Double) -> Float, width: Float) {
-        val step = max(1, xs.size / 120)
+    private fun line(sh: ShapeRenderer, xs: DoubleArray, ys: DoubleArray, sx: (Double) -> Float, sy: (Double) -> Float, width: Float, minLen: Double) {
+        if (xs.size < 2) return
+        val step = max(max(1, xs.size / 120), (minLen / 5).toInt())
         var i = 0
         while (i < xs.size - 1) {
             val j = min(xs.size - 1, i + step)
@@ -270,9 +293,19 @@ class GeneratorScreen(private val game: NwadvGame) : ScreenAdapter() {
         val plan = pv.plan
         val paved = plan.lengthOf(LegKind.HIGHWAY) + plan.lengthOf(LegKind.PAVED)
         val climbFt = if (s.imperial) "%,d ft".format((plan.climb * 3.28084).toInt()) else "%,d m".format(plan.climb.toInt())
-        val line1 = "${s.distance(plan.route.length)}: ${s.distance(paved)} paved, ${s.distance(plan.lengthOf(LegKind.GRAVEL))} gravel, " +
-            "${s.distance(plan.lengthOf(LegKind.CLASS_VI))} Class VI"
-        val line2 = "$climbFt of climbing, ${plan.waterCrossings} brooks and rivers, ${pv.heroCount} hero section${if (pv.heroCount == 1) "" else "s"}"
+        val towns = plan.nodes.count { it.tags["place"] == "town" }; val villages = plan.nodes.count { it.tags["place"] == "village" }
+        fun d(m: Double) = if (s.imperial && m > 100 * RouteParams.MILE || !s.imperial && m > 150_000) s.distance(m).replace(Regex("\\.\\d"), "") else s.distance(m)
+        // Units once, on the total: "498 mi loop: 174 paved, 173 gravel, 151 Class VI".
+        val unit = d(plan.route.length).substringAfter(' ')
+        fun n(m: Double) = d(m).let { if (it.substringAfter(' ') == unit) it.substringBefore(' ') else it }
+        val line1 = "${d(plan.route.length)}${if (plan.params.loop) " loop" else ""}: ${n(paved)} paved, ${n(plan.lengthOf(LegKind.GRAVEL))} gravel, " +
+            "${n(plan.lengthOf(LegKind.CLASS_VI))} Class VI"
+        fun count(k: Int, what: String) = if (k == 0) "" else "$k $what${if (k == 1) "" else "s"}"
+        val parts = listOf("$climbFt climbing", count(pv.heroCount, "hero section"), count(towns, "town"), count(villages, "village"),
+            count(plan.waterCrossings, "brook")).filter { it.isNotEmpty() }
+        // As much as fits on the line.
+        var line2 = parts[0]
+        for (p in parts.drop(1)) { val t = "$line2, $p"; if (game.ui.textWidth(t) <= w) line2 = t else break }
         game.ui.text(line1, x, y, Color.WHITE, Align.left, game.ui.font, w)
         game.ui.text(line2, x, y - game.ui.lineHeight() - game.ui.u * 0.3f, Color.LIGHT_GRAY, Align.left, game.ui.font, w)
     }

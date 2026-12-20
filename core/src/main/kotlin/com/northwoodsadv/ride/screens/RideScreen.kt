@@ -304,8 +304,9 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         landmarkTimer -= dt
         if (landmarkTimer > 0) return
         for (l in world.ground.scenery.landmarks) {
-            if (l.kind == "Peak" || l in announced) continue
-            val reach = if (l.kind == "Scenic view") 160.0 else 110.0
+            if (l in announced) continue
+            // Places are announced as you ride into them; summits from the road over the top.
+            val reach = when (l.kind) { "Town" -> 450.0; "Village" -> 300.0; "Summit" -> 200.0; "Scenic view" -> 160.0; else -> 110.0 }
             if ((l.x - bike.x) * (l.x - bike.x) + (l.y - bike.y) * (l.y - bike.y) < reach * reach) {
                 announced += l; landmark = l; landmarkTimer = 5.0
                 break

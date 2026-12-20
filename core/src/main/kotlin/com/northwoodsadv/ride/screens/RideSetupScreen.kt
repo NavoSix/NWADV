@@ -36,7 +36,7 @@ class RideSetupScreen(
         ui.begin()
         ui.text("RIDE SETUP", u * 3, ui.h - u * 2.5f, ORANGE, Align.left, ui.big)
         val bike = com.northwoodsadv.ride.bikes.Bikes.byId(s.bikeId)
-        val save = s.rideSave(params.saveKey)?.takeIf { it.routeHash == params.encode().hashCode() }
+        val save = s.rideSave(params.saveKey)?.takeIf { it.routeHash == params.identity }
         val where = if (save != null) "continuing at ${s.distance(save.along)}" else "from the start"
         ui.text("${params.title} (${params.summary(s.imperial)}) on ${bike.shortDisplayName}, $where", u * 3, ui.h - u * 8.5f, Color.LIGHT_GRAY, Align.left, ui.font, ui.w - u * 6)
 

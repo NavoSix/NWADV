@@ -30,7 +30,7 @@ class MenuScreen(private val game: NwadvGame, private var message: String? = nul
         var y = ui.h - u * 17f
         val bh = u * 4.6f
         fun label(p: RouteParams, top: String, sub: String = p.summary(s.imperial)): String {
-            val save = s.rideSave(p.saveKey)?.takeIf { it.routeHash == p.encode().hashCode() }
+            val save = s.rideSave(p.saveKey)?.takeIf { it.routeHash == p.identity }
             return if (save != null) "$top\nContinue at ${s.distance(save.along)}" else "$top\n$sub"
         }
         val sampler = RouteParams.SAMPLER

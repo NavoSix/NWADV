@@ -61,9 +61,11 @@ class RideSimTest {
                 }
             }
             val dbgR = System.getenv("NWADV_DEBUG")?.split(",")?.map { it.toDouble() }
-            if (dbgR != null && t >= dbgR[0] && t < dbgR[1] && (t * 60).toInt() % 6 == 0) {
-                println("    dbg t=%.2f u=%.2f thr=%.2f fb=%.2f in=%.2f lean=%.3f steer=%.3f yaw=%.2f r=%.2f lat=%.2f fzF=%.0f fzR=%.0f sF=%.2f sR=%.2f pitch=%.3f g=%d rpm=%.0f tc=%.2f cF=%.2f cR=%.2f kR=%.2f %s %s".format(
-                    t, bike.forwardSpeed, input.throttle, input.frontBrake, input.steer, bike.lean, bike.steer, bike.yaw, bike.yawRate, bike.sampleF.lateral, bike.fzF, bike.fzR, bike.slipF, bike.slipR, bike.pitch, bike.gear, bike.rpm, bike.tcFactor, bike.compF, bike.compR, bike.kappaR, bike.surfaceF, bike.crash ?: ""))
+            val dbgA = System.getenv("NWADV_DEBUG_ALONG")?.split(",")?.map { it.toDouble() }
+            val inWindow = (dbgR != null && t >= dbgR[0] && t < dbgR[1]) || (dbgA != null && tracker.along >= dbgA[0] && tracker.along < dbgA[1])
+            if (inWindow && (t * 60).toInt() % 6 == 0) {
+                println("    dbg t=%.2f s=%.1f off=%.1f air=%b z=%.2f u=%.2f thr=%.2f fb=%.2f in=%.2f lean=%.3f steer=%.3f yaw=%.2f r=%.2f lat=%.2f fzF=%.0f fzR=%.0f sF=%.2f sR=%.2f pitch=%.3f g=%d rpm=%.0f tc=%.2f cF=%.2f cR=%.2f kR=%.2f %s %s".format(
+                    t, tracker.along, tracker.offRoute, bike.airborne, bike.z, bike.forwardSpeed, input.throttle, input.frontBrake, input.steer, bike.lean, bike.steer, bike.yaw, bike.yawRate, bike.sampleF.lateral, bike.fzF, bike.fzR, bike.slipF, bike.slipR, bike.pitch, bike.gear, bike.rpm, bike.tcFactor, bike.compF, bike.compR, bike.kappaR, bike.surfaceF, bike.crash ?: ""))
             }
             if (t >= nextLog) {
                 nextLog += 60

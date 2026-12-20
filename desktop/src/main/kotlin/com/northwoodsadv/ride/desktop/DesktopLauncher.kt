@@ -18,7 +18,7 @@ class DesktopPlatform(touch: Boolean = false) : Platform {
  * Usage: desktop [--auto] [--size 1600x900] [--shots out-dir --shot-times 5,10,20]
  * Starts at the menu, or rides a route straight away with --sampler (the Northwoods Sampler) or
  * --seed <n> (a generated route; set its sliders with --miles, --pavement, --classvi, --hills,
- * --twists, --water, --heroes, --villages, 0..1 except miles).
+ * --twists, --water, --heroes, --villages, 0..1 except miles; --loop to come back round to the start).
  * The screenshot options are for automated visual checks. Development extras: --no-hud,
  * --start-at <route m>, --start-road-at [<road>:]<m>, --dev-streams <route m,...>,
  * --bike <id>, --paint <id>, --unlock-all, --garage, --garage-paints-open, --generator, --dump-scenery,
@@ -67,6 +67,7 @@ fun main(args: Array<String>) {
             "--water" -> { val v = args[++i].toDouble(); gen { it.copy(water = v) } }
             "--heroes" -> { val v = args[++i].toDouble(); gen { it.copy(heroes = v) } }
             "--villages" -> { val v = args[++i].toDouble(); gen { it.copy(villages = v) } }
+            "--loop" -> gen { it.copy(loop = true) }
             "--garage-angle" -> System.setProperty("nwadv.garageAngle", args[++i])
             "--garage-cam" -> System.setProperty("nwadv.garageCam", args[++i])
             "--garage-paints-open" -> System.setProperty("nwadv.garagePaintsOpen", "1")

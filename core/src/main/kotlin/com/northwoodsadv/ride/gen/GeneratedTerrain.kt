@@ -8,9 +8,10 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
- * The land around a [RoutePlan], as a height grid every [CELL] metres.
+ * The land around a [RoutePlan], as heights every [CELL] metres.
  *
  * Near the route the ground follows the route's planned profile (a Gaussian-weighted blend of
  * it, so roads climb at the grades the plan gave them); away from the roads it rises into hills
@@ -18,60 +19,285 @@ import kotlin.math.min
  * Brooks and rivers cut channels, the land drops away below overlooks, and ponds get a level
  * bed. Heights between grid points use Catmull-Rom interpolation so slopes are smooth, plus a
  * little fine relief away from the roads.
+ *
+ * The grid is made a kilometre-square tile at a time, when something first asks for a height
+ * there, and only the tiles in use are kept: a 500-mile route covers too much country to hold
+ * all of it. Each tile depends only on the plan, so a tile made again comes out the same.
  */
 class GeneratedTerrain(plan: RoutePlan, progress: (Float) -> Unit = {}) : Elevation {
-    private val x0: Double; private val y0: Double
-    private val nx: Int; private val ny: Int
-    private val hgt: FloatArray
-    /** Distance to the nearest road, capped at [FAR]. */
-    private val near: FloatArray
     private val seed = (plan.params.seed xor (plan.params.seed ushr 32)).toInt() * 17 + 3
     private val hills = plan.params.hills
 
-    init {
-        // Extent: everything in the plan, plus a margin of hills.
-        var minX = Double.MAX_VALUE; var minY = Double.MAX_VALUE; var maxX = -Double.MAX_VALUE; var maxY = -Double.MAX_VALUE
-        fun grow(x: Double, y: Double) { minX = min(minX, x); minY = min(minY, y); maxX = max(maxX, x); maxY = max(maxY, y) }
-        for (i in 0 until plan.route.size) grow(plan.route.xs[i], plan.route.ys[i])
-        for (w in plan.ways) for (i in w.xs.indices) grow(w.xs[i], w.ys[i])
-        for (pd in plan.ponds) { grow(pd.cx - pd.maxRadius, pd.cy - pd.maxRadius); grow(pd.cx + pd.maxRadius, pd.cy + pd.maxRadius) }
-        x0 = minX - MARGIN; y0 = minY - MARGIN
-        nx = ((maxX - minX + 2 * MARGIN) / CELL).toInt() + 2
-        ny = ((maxY - minY + 2 * MARGIN) / CELL).toInt() + 2
-        val n = nx * ny
-        hgt = FloatArray(n)
-        near = FloatArray(n) { FAR.toFloat() }
+    /** Route samples every 40 m: x, y, planned height. */
+    private val routePts: Buckets
+    /** Points along every road every 25 m: x, y. */
+    private val roadPts: Buckets
+    /** Points along brooks and rivers every 10 m: x, y, depth, spread. */
+    private val waterPts: Buckets
+    /** Hollows below overlooks: x, y, radius, depth. */
+    private val dipPts: Buckets
+    private val maxDipReach: Double
+    private val meanH: Double
+    private val ponds = plan.ponds
+    /** Ponds by tile they touch, and the level of each (the lowest point of its shore). */
+    private val pondIdx = HashMap<Long, MutableList<Int>>()
+    private val pondLevel: DoubleArray
 
-        // 1. The route's planned heights, spread out with Gaussian weights.
-        val wsum = FloatArray(n); val hsum = FloatArray(n)
-        val r = (3 * SIGMA / CELL).toInt()
-        var s = 0.0
-        var meanH = 0.0; var count = 0
+    init {
+        val rp = ArrayList<Double>()
+        var s = 0.0; var sum = 0.0; var count = 0
+        val p = DoubleArray(3)
         while (s <= plan.route.length) {
-            val p = plan.route.pointAt(s, DoubleArray(3))
+            plan.route.pointAt(s, p)
             val h = plan.heightAt(s)
-            meanH += h; count++
-            val ci = ((p[0] - x0) / CELL).toInt(); val cj = ((p[1] - y0) / CELL).toInt()
-            for (j in max(0, cj - r)..min(ny - 1, cj + r)) for (i in max(0, ci - r)..min(nx - 1, ci + r)) {
-                val dx = x0 + i * CELL - p[0]; val dy = y0 + j * CELL - p[1]
-                val w = exp(-(dx * dx + dy * dy) / (SIGMA * SIGMA)).toFloat()
-                wsum[j * nx + i] += w; hsum[j * nx + i] += w * h.toFloat()
-            }
+            rp += p[0]; rp += p[1]; rp += h
+            sum += h; count++
             s += 40.0
         }
-        meanH /= count.coerceAtLeast(1)
-        progress(0.3f)
+        meanH = sum / count.coerceAtLeast(1)
+        routePts = Buckets(3, rp.toDoubleArray())
 
-        // 2. Distance to the nearest road (the hills stay back from every road, not just the route).
-        val rr = (FAR / CELL).toInt() + 1
-        fun splatNear(x: Double, y: Double) {
-            val ci = ((x - x0) / CELL).toInt(); val cj = ((y - y0) / CELL).toInt()
-            for (j in max(0, cj - rr)..min(ny - 1, cj + rr)) for (i in max(0, ci - rr)..min(nx - 1, ci + rr)) {
-                val d = hypot(x0 + i * CELL - x, y0 + j * CELL - y).toFloat()
-                if (d < near[j * nx + i]) near[j * nx + i] = d
+        val road = ArrayList<Double>()
+        along(plan.route.xs, plan.route.ys, 25.0) { x, y -> road += x; road += y }
+        for (w in plan.ways) if (w.tags["highway"] != null) along(w.xs, w.ys, 25.0) { x, y -> road += x; road += y }
+        roadPts = Buckets(2, road.toDoubleArray())
+
+        val water = ArrayList<Double>()
+        for (w in plan.ways) {
+            val ww = w.tags["waterway"] ?: continue
+            val width = w.tags["width"]?.toDoubleOrNull() ?: 3.0
+            val depth = if (ww == "river") 4.5 else 2.2
+            val spread = width / 2 + 14
+            along(w.xs, w.ys, 10.0) { x, y -> water += x; water += y; water += depth; water += spread }
+        }
+        waterPts = Buckets(4, water.toDoubleArray())
+        dipPts = Buckets(4, DoubleArray(plan.dips.size * 4) { k -> val d = plan.dips[k / 4]; when (k % 4) { 0 -> d.x; 1 -> d.y; 2 -> d.radius; else -> d.depth } })
+        maxDipReach = (plan.dips.maxOfOrNull { it.radius } ?: 0.0) * 3
+        progress(0.5f)
+
+        // Pond levels come from the land before any pond is cut into it.
+        pondLevel = DoubleArray(ponds.size) { Double.NaN }
+        for ((k, pd) in ponds.withIndex()) {
+            val reach = pd.maxRadius + 40
+            val i0 = floor((pd.cx - reach) / CELL).toInt(); val i1 = floor((pd.cx + reach) / CELL).toInt() + 1
+            val j0 = floor((pd.cy - reach) / CELL).toInt(); val j1 = floor((pd.cy + reach) / CELL).toInt() + 1
+            for (tx in Math.floorDiv(i0 - 2, T)..Math.floorDiv(i1 + 2, T)) for (ty in Math.floorDiv(j0 - 2, T)..Math.floorDiv(j1 + 2, T))
+                pondIdx.getOrPut(key(tx, ty)) { ArrayList(2) } += k
+            var level = Double.MAX_VALUE
+            for (tx in Math.floorDiv(i0, T)..Math.floorDiv(i1, T)) for (ty in Math.floorDiv(j0, T)..Math.floorDiv(j1, T)) {
+                val t = rawTile(tx, ty)
+                forCells(tx, ty, pd.cx, pd.cy, reach) { idx, x, y ->
+                    val dx = x - pd.cx; val dy = y - pd.cy
+                    if (hypot(dx, dy) <= pd.radiusAt(atan2(dy, dx))) level = min(level, t.hgt[idx].toDouble())
+                }
+            }
+            if (level != Double.MAX_VALUE) pondLevel[k] = level
+        }
+        progress(1f)
+    }
+
+    // --- tiles -------------------------------------------------------------------------------
+
+    /** Grid cells (i, j) at (i * CELL, j * CELL), i from tx*T - 1 to tx*T + T + 1, so interpolation never leaves the tile. */
+    private class Tile(val tx: Int, val ty: Int) {
+        val hgt = FloatArray(S * S)
+        /** Distance to the nearest road, capped at [FAR]. */
+        val near = FloatArray(S * S)
+    }
+
+    private val cache = object : LinkedHashMap<Long, Tile>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Tile>?) = size > MAX_TILES
+    }
+    /** Each thread's last tile, so most lookups skip the shared cache. */
+    private val last = ThreadLocal<Tile?>()
+
+    private fun tile(tx: Int, ty: Int): Tile {
+        val l = last.get()
+        if (l != null && l.tx == tx && l.ty == ty) return l
+        val k = key(tx, ty)
+        var t = synchronized(cache) { cache[k] }
+        if (t == null) {
+            t = rawTile(tx, ty).also { addPonds(it) }
+            synchronized(cache) { cache[k] = t }
+        }
+        last.set(t)
+        return t
+    }
+
+    /** Visits the cells of tile (tx, ty) within [r] of (cx, cy) (as a square): index into the tile, and the cell's position. */
+    private inline fun forCells(tx: Int, ty: Int, cx: Double, cy: Double, r: Double, f: (Int, Double, Double) -> Unit) {
+        val bi = tx * T - 1; val bj = ty * T - 1
+        val a0 = max(0, floor((cx - r) / CELL).toInt() - bi); val a1 = min(S - 1, floor((cx + r) / CELL).toInt() + 1 - bi)
+        val b0 = max(0, floor((cy - r) / CELL).toInt() - bj); val b1 = min(S - 1, floor((cy + r) / CELL).toInt() + 1 - bj)
+        for (b in b0..b1) for (a in a0..a1) f(b * S + a, (bi + a) * CELL, (bj + b) * CELL)
+    }
+
+    /** A tile of the land without ponds. */
+    private fun rawTile(tx: Int, ty: Int): Tile {
+        val t = Tile(tx, ty)
+        val bi = tx * T - 1; val bj = ty * T - 1
+        val x0 = bi * CELL; val y0 = bj * CELL; val x1 = x0 + (S - 1) * CELL; val y1 = y0 + (S - 1) * CELL
+        val n = S * S
+
+        // 1. The route's planned heights, spread out with Gaussian weights (separable, so a row
+        //    and a column of weights per sample).
+        val wsum = FloatArray(n); val hsum = FloatArray(n)
+        val wx = DoubleArray(S); val wy = DoubleArray(S)
+        val reach = 3 * SIGMA
+        routePts.each(x0 - reach, y0 - reach, x1 + reach, y1 + reach) { d, o ->
+            val px = d[o]; val py = d[o + 1]; val h = d[o + 2].toFloat()
+            for (a in 0 until S) { val dx = x0 + a * CELL - px; wx[a] = if (dx * dx < reach * reach) exp(-dx * dx / (SIGMA * SIGMA)) else 0.0 }
+            for (b in 0 until S) { val dy = y0 + b * CELL - py; wy[b] = if (dy * dy < reach * reach) exp(-dy * dy / (SIGMA * SIGMA)) else 0.0 }
+            for (b in 0 until S) {
+                val yb = wy[b]; if (yb == 0.0) continue
+                val row = b * S
+                for (a in 0 until S) { val w = (wx[a] * yb).toFloat(); if (w == 0f) continue; wsum[row + a] += w; hsum[row + a] += w * h }
             }
         }
-        fun along(xs: DoubleArray, ys: DoubleArray, step: Double, f: (Double, Double) -> Unit) {
+
+        // 2. Distance to the nearest road (the hills stay back from every road, not just the route).
+        val near2 = FloatArray(n) { (FAR * FAR).toFloat() }
+        roadPts.each(x0 - FAR, y0 - FAR, x1 + FAR, y1 + FAR) { d, o ->
+            val px = d[o]; val py = d[o + 1]
+            forCells(tx, ty, px, py, FAR) { idx, x, y ->
+                val dx = x - px; val dy = y - py
+                val q = (dx * dx + dy * dy).toFloat()
+                if (q < near2[idx]) near2[idx] = q
+            }
+        }
+        for (k in 0 until n) t.near[k] = sqrt(near2[k])
+
+        // 3. Channels where brooks and rivers run.
+        val carve = FloatArray(n)
+        waterPts.each(x0 - 60, y0 - 60, x1 + 60, y1 + 60) { d, o ->
+            val px = d[o]; val py = d[o + 1]; val depth = d[o + 2]; val spread = d[o + 3]
+            forCells(tx, ty, px, py, 2.5 * spread) { idx, x, y ->
+                val dd = hypot(x - px, y - py) / spread
+                val c = (depth * exp(-dd * dd)).toFloat()
+                if (c > carve[idx]) carve[idx] = c
+            }
+        }
+        val dips = ArrayList<Int>()
+        val dipData = dipPts.data
+        dipPts.each(x0 - maxDipReach, y0 - maxDipReach, x1 + maxDipReach, y1 + maxDipReach) { _, o -> dips += o }
+
+        // 4. Put it together: the blended route profile, hills rising away from the roads, channels and hollows.
+        for (b in 0 until S) for (a in 0 until S) {
+            val k = b * S + a
+            val x = x0 + a * CELL; val y = y0 + b * CELL
+            val regional = meanH + hills * 45 * (2 * fbm(x / 3200, y / 3200, seed + 1) - 1)
+            val base = (hsum[k] + W0 * regional) / (wsum[k] + W0)
+            val d = t.near[k].toDouble()
+            val ridge = hills * (12 + 70 * (fbm(x / 700, y / 700, seed + 2) - 0.32)) * Noise.smoothstep(25.0, 480.0, d)
+            val knolls = (2 + 9 * hills) * (2 * Noise.value2(x / 170, y / 170, seed + 3) - 1) * Noise.smoothstep(15.0, 130.0, d)
+            var h = base + ridge + knolls - carve[k]
+            for (o in dips) {
+                val e = hypot(x - dipData[o], y - dipData[o + 1]) / dipData[o + 2]
+                if (e < 3) h -= dipData[o + 3] * exp(-e * e) * Noise.smoothstep(30.0, 110.0, d)
+            }
+            t.hgt[k] = h.toFloat()
+        }
+        return t
+    }
+
+    /** 5. Ponds: a level bed at the lowest point of the shore, blending back over 35 m outside. */
+    private fun addPonds(t: Tile) {
+        val list = pondIdx[key(t.tx, t.ty)] ?: return
+        for (pk in list) {
+            val pd = ponds[pk]; val level = pondLevel[pk]
+            if (level.isNaN()) continue
+            forCells(t.tx, t.ty, pd.cx, pd.cy, pd.maxRadius + 40) { k, x, y ->
+                val dx = x - pd.cx; val dy = y - pd.cy
+                val dist = hypot(dx, dy); val rad = pd.radiusAt(atan2(dy, dx))
+                if (dist <= rad) {
+                    val q = dist / rad
+                    t.hgt[k] = (level - 0.4 - 1.6 * (1 - q * q)).toFloat()
+                } else if (dist < rad + 35) {
+                    val s = Noise.smoothstep(0.0, 35.0, dist - rad)
+                    t.hgt[k] = (level - 0.4 + (max(t.hgt[k].toDouble(), level - 0.4) - (level - 0.4)) * s).toFloat()
+                }
+            }
+        }
+    }
+
+    // --- lookups -----------------------------------------------------------------------------
+
+    private fun fbm(x: Double, y: Double, s: Int) =
+        (Noise.value2(x, y, s) * 0.55 + Noise.value2(x * 2.03, y * 2.03, s + 11) * 0.3 + Noise.value2(x * 4.1, y * 4.1, s + 23) * 0.15)
+
+    override fun height(e: Double, n: Double): Double {
+        val fx = e / CELL; val fy = n / CELL
+        val i0 = floor(fx).toInt(); val j0 = floor(fy).toInt()
+        val tx = Math.floorDiv(i0, T); val ty = Math.floorDiv(j0, T)
+        val t = tile(tx, ty)
+        val a = i0 - tx * T + 1; val b = j0 - ty * T + 1
+        val ax = fx - i0; val by = fy - j0
+        val g = t.hgt
+        var o = (b - 1) * S + a
+        val r0 = catmull(g[o - 1].toDouble(), g[o].toDouble(), g[o + 1].toDouble(), g[o + 2].toDouble(), ax); o += S
+        val r1 = catmull(g[o - 1].toDouble(), g[o].toDouble(), g[o + 1].toDouble(), g[o + 2].toDouble(), ax); o += S
+        val r2 = catmull(g[o - 1].toDouble(), g[o].toDouble(), g[o + 1].toDouble(), g[o + 2].toDouble(), ax); o += S
+        val r3 = catmull(g[o - 1].toDouble(), g[o].toDouble(), g[o + 1].toDouble(), g[o + 2].toDouble(), ax)
+        val h = catmull(r0, r1, r2, r3, by)
+        // Fine relief off the roads (rock and root mounds the grid is too coarse for).
+        val d = nearIn(t, a, b, ax, by)
+        if (d < 10) return h
+        return h + (2 * Noise.value2(e / 33, n / 33, seed + 7) - 1) * (0.35 + 0.6 * hills) * Noise.smoothstep(10.0, 70.0, d)
+    }
+
+    private fun nearIn(t: Tile, a: Int, b: Int, ax: Double, by: Double): Double {
+        val o = b * S + a; val nr = t.near
+        return (nr[o] * (1 - ax) + nr[o + 1] * ax) * (1 - by) + (nr[o + S] * (1 - ax) + nr[o + S + 1] * ax) * by
+    }
+
+    /** Distance from (e, n) to the nearest road, roughly (capped at a few hundred metres). */
+    fun roadDistance(e: Double, n: Double): Double {
+        val fx = e / CELL; val fy = n / CELL
+        val i0 = floor(fx).toInt(); val j0 = floor(fy).toInt()
+        val tx = Math.floorDiv(i0, T); val ty = Math.floorDiv(j0, T)
+        return nearIn(tile(tx, ty), i0 - tx * T + 1, j0 - ty * T + 1, fx - i0, fy - j0)
+    }
+
+    private fun catmull(p0: Double, p1: Double, p2: Double, p3: Double, t: Double): Double {
+        val t2 = t * t; val t3 = t2 * t
+        return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
+    }
+
+    /** Points of [stride] numbers each (x, y first), bucketed by [BUCKET]-metre squares. */
+    private class Buckets(val stride: Int, val data: DoubleArray) {
+        private val map = HashMap<Long, IntArray>()
+        init {
+            val tmp = HashMap<Long, MutableList<Int>>()
+            var o = 0
+            while (o < data.size) { tmp.getOrPut(key(floor(data[o] / BUCKET).toInt(), floor(data[o + 1] / BUCKET).toInt())) { ArrayList() } += o; o += stride }
+            for ((k, v) in tmp) map[k] = v.toIntArray()
+        }
+        /** Calls [f] with (data, offset) for each point in the box. */
+        fun each(x0: Double, y0: Double, x1: Double, y1: Double, f: (DoubleArray, Int) -> Unit) {
+            if (data.isEmpty()) return
+            for (j in floor(y0 / BUCKET).toInt()..floor(y1 / BUCKET).toInt()) for (i in floor(x0 / BUCKET).toInt()..floor(x1 / BUCKET).toInt()) {
+                val list = map[key(i, j)] ?: continue
+                for (o in list) { val x = data[o]; val y = data[o + 1]; if (x >= x0 && x <= x1 && y >= y0 && y <= y1) f(data, o) }
+            }
+        }
+    }
+
+    companion object {
+        const val CELL = 25.0
+        /** Cells along a tile (a kilometre); stored per side with the borders interpolation needs. */
+        private const val T = 40
+        private const val S = T + 3
+        private const val MAX_TILES = 1500
+        private const val BUCKET = 250.0
+        private const val SIGMA = 210.0
+        private const val FAR = 520.0
+        /** Weight of the regional hills where the route's profile has no say. */
+        private const val W0 = 1e-5f
+
+        private fun key(i: Int, j: Int) = (i.toLong() shl 32) or (j.toLong() and 0xffffffffL)
+
+        private inline fun along(xs: DoubleArray, ys: DoubleArray, step: Double, f: (Double, Double) -> Unit) {
+            if (xs.isEmpty()) return
             for (k in 0 until xs.size - 1) {
                 val l = hypot(xs[k + 1] - xs[k], ys[k + 1] - ys[k])
                 val m = max(1, (l / step).toInt())
@@ -79,112 +305,5 @@ class GeneratedTerrain(plan: RoutePlan, progress: (Float) -> Unit = {}) : Elevat
             }
             f(xs.last(), ys.last())
         }
-        along(plan.route.xs, plan.route.ys, 25.0, ::splatNear)
-        for (w in plan.ways) if (w.tags["highway"] != null) along(w.xs, w.ys, 25.0, ::splatNear)
-        progress(0.6f)
-
-        // 3. Channels where brooks and rivers run.
-        val carve = FloatArray(n)
-        for (w in plan.ways) {
-            val ww = w.tags["waterway"] ?: continue
-            val width = w.tags["width"]?.toDoubleOrNull() ?: 3.0
-            val depth = if (ww == "river") 4.5 else 2.2
-            val spread = width / 2 + 14
-            val cr = (2.5 * spread / CELL).toInt() + 1
-            along(w.xs, w.ys, 10.0) { x, y ->
-                val ci = ((x - x0) / CELL).toInt(); val cj = ((y - y0) / CELL).toInt()
-                for (j in max(0, cj - cr)..min(ny - 1, cj + cr)) for (i in max(0, ci - cr)..min(nx - 1, ci + cr)) {
-                    val d = hypot(x0 + i * CELL - x, y0 + j * CELL - y)
-                    val c = (depth * exp(-(d / spread) * (d / spread))).toFloat()
-                    if (c > carve[j * nx + i]) carve[j * nx + i] = c
-                }
-            }
-        }
-
-        // 4. Put it together: the blended route profile, hills rising away from the roads, channels and hollows.
-        for (j in 0 until ny) for (i in 0 until nx) {
-            val k = j * nx + i
-            val x = x0 + i * CELL; val y = y0 + j * CELL
-            val regional = meanH + hills * 45 * (2 * fbm(x / 3200, y / 3200, seed + 1) - 1)
-            val base = (hsum[k] + W0 * regional) / (wsum[k] + W0)
-            val d = near[k].toDouble()
-            val ridge = hills * (12 + 70 * (fbm(x / 700, y / 700, seed + 2) - 0.32)) * Noise.smoothstep(25.0, 480.0, d)
-            val knolls = (2 + 9 * hills) * (2 * Noise.value2(x / 170, y / 170, seed + 3) - 1) * Noise.smoothstep(15.0, 130.0, d)
-            var h = base + ridge + knolls - carve[k]
-            for (dp in plan.dips) {
-                val e = hypot(x - dp.x, y - dp.y) / dp.radius
-                if (e < 3) h -= dp.depth * exp(-e * e) * Noise.smoothstep(30.0, 110.0, d)
-            }
-            hgt[k] = h.toFloat()
-        }
-        progress(0.85f)
-
-        // 5. Ponds: a level bed at the lowest point of the shore, blending back over 35 m outside.
-        for (pd in plan.ponds) {
-            var level = Double.MAX_VALUE
-            val reach = pd.maxRadius + 40
-            val ci = ((pd.cx - x0) / CELL).toInt(); val cj = ((pd.cy - y0) / CELL).toInt(); val cr = (reach / CELL).toInt() + 1
-            for (j in max(0, cj - cr)..min(ny - 1, cj + cr)) for (i in max(0, ci - cr)..min(nx - 1, ci + cr)) {
-                val dx = x0 + i * CELL - pd.cx; val dy = y0 + j * CELL - pd.cy
-                if (hypot(dx, dy) <= pd.radiusAt(atan2(dy, dx))) level = min(level, hgt[j * nx + i].toDouble())
-            }
-            if (level == Double.MAX_VALUE) continue
-            for (j in max(0, cj - cr)..min(ny - 1, cj + cr)) for (i in max(0, ci - cr)..min(nx - 1, ci + cr)) {
-                val dx = x0 + i * CELL - pd.cx; val dy = y0 + j * CELL - pd.cy
-                val dist = hypot(dx, dy); val rad = pd.radiusAt(atan2(dy, dx))
-                val k = j * nx + i
-                if (dist <= rad) {
-                    val q = dist / rad
-                    hgt[k] = (level - 0.4 - 1.6 * (1 - q * q)).toFloat()
-                } else if (dist < rad + 35) {
-                    val t = Noise.smoothstep(0.0, 35.0, dist - rad)
-                    hgt[k] = (level - 0.4 + (max(hgt[k].toDouble(), level - 0.4) - (level - 0.4)) * t).toFloat()
-                }
-            }
-        }
-        progress(1f)
-    }
-
-    private fun fbm(x: Double, y: Double, s: Int) =
-        (Noise.value2(x, y, s) * 0.55 + Noise.value2(x * 2.03, y * 2.03, s + 11) * 0.3 + Noise.value2(x * 4.1, y * 4.1, s + 23) * 0.15)
-
-    private fun at(i: Int, j: Int): Double = hgt[j.coerceIn(0, ny - 1) * nx + i.coerceIn(0, nx - 1)].toDouble()
-
-    private fun nearAt(fx: Double, fy: Double): Double {
-        val i = floor(fx).toInt(); val j = floor(fy).toInt(); val tx = fx - i; val ty = fy - j
-        fun n(a: Int, b: Int) = near[b.coerceIn(0, ny - 1) * nx + a.coerceIn(0, nx - 1)].toDouble()
-        return (n(i, j) * (1 - tx) + n(i + 1, j) * tx) * (1 - ty) + (n(i, j + 1) * (1 - tx) + n(i + 1, j + 1) * tx) * ty
-    }
-
-    private val row = ThreadLocal.withInitial { DoubleArray(4) }
-
-    override fun height(e: Double, n: Double): Double {
-        val fx = (e - x0) / CELL; val fy = (n - y0) / CELL
-        val i0 = floor(fx).toInt(); val j0 = floor(fy).toInt()
-        val tx = fx - i0; val ty = fy - j0
-        val r = row.get()
-        for (j in -1..2) r[j + 1] = catmull(at(i0 - 1, j0 + j), at(i0, j0 + j), at(i0 + 1, j0 + j), at(i0 + 2, j0 + j), tx)
-        val h = catmull(r[0], r[1], r[2], r[3], ty)
-        // Fine relief off the roads (rock and root mounds the grid is too coarse for).
-        val d = nearAt(fx, fy)
-        if (d < 10) return h
-        return h + (2 * Noise.value2(e / 33, n / 33, seed + 7) - 1) * (0.35 + 0.6 * hills) * Noise.smoothstep(10.0, 70.0, d)
-    }
-
-    /** Distance from (e, n) to the nearest road, roughly (capped at a few hundred metres). */
-    fun roadDistance(e: Double, n: Double) = nearAt((e - x0) / CELL, (n - y0) / CELL)
-
-    private fun catmull(p0: Double, p1: Double, p2: Double, p3: Double, t: Double): Double {
-        val t2 = t * t; val t3 = t2 * t
-        return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
-    }
-
-    companion object {
-        const val CELL = 25.0
-        private const val MARGIN = 1600.0
-        private const val SIGMA = 210.0
-        private const val FAR = 520.0
-        /** Weight of the regional hills where the route's profile has no say. */
-        private const val W0 = 1e-5f
     }
 }

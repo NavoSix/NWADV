@@ -29,6 +29,7 @@ class GpsUnit(private val world: World, private val tracker: RouteTracker, priva
     /** Hero sections, drawn in orange over the roads. */
     private val heroLines: List<MapLine>
     private val routeYs: FloatArray
+    private val blockBox: FloatArray
     private val crumbX = FloatArray(4000); private val crumbY = FloatArray(4000)
     private var crumbs = 0; private var crumbHead = 0
     var zoom = 600f // metres across the map
@@ -50,7 +51,16 @@ class GpsUnit(private val world: World, private val tracker: RouteTracker, priva
         }
         val rl = world.route.resample(8.0)
         routeXs = FloatArray(rl.size) { rl.xs[it].toFloat() }; routeYs = FloatArray(rl.size) { rl.ys[it].toFloat() }
+        // The route's bounds in blocks, so drawing skips the hundreds of miles that aren't on the map.
+        val nb = (rl.size + BLOCK - 1) / BLOCK
+        blockBox = FloatArray(nb * 4)
+        for (b in 0 until nb) {
+            var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+            for (i in b * BLOCK..minOf(rl.size - 1, (b + 1) * BLOCK)) { x0 = minOf(x0, routeXs[i]); x1 = maxOf(x1, routeXs[i]); y0 = minOf(y0, routeYs[i]); y1 = maxOf(y1, routeYs[i]) }
+            blockBox[b * 4] = x0; blockBox[b * 4 + 1] = y0; blockBox[b * 4 + 2] = x1; blockBox[b * 4 + 3] = y1
+        }
     }
+
 
     private fun mapLine(xs: DoubleArray, ys: DoubleArray, kind: RoadKind?, water: Boolean): MapLine {
         // Simplify in projected metres (geo simplify expects lat/lon, so do a quick local pass).
@@ -124,11 +134,14 @@ class GpsUnit(private val world: World, private val tracker: RouteTracker, priva
         }
         // The route (magenta), then where you've been (blue).
         sh.color = ROUTE
-        for (i in 0 until routeXs.size - 1) {
-            val ax = routeXs[i]; val ay = routeYs[i]
-            if (abs(ax - bx) > reach && abs(routeXs[i + 1] - bx) > reach) continue
-            if (abs(ay - by) > reach && abs(routeYs[i + 1] - by) > reach) continue
-            sh.rectLine(sx(ax, ay), sy(ax, ay), sx(routeXs[i + 1], routeYs[i + 1]), sy(routeXs[i + 1], routeYs[i + 1]), ui.u * 0.55f)
+        for (b in 0 until blockBox.size / 4) {
+            if (blockBox[b * 4 + 2] < bx - reach || blockBox[b * 4] > bx + reach || blockBox[b * 4 + 3] < by - reach || blockBox[b * 4 + 1] > by + reach) continue
+            for (i in b * BLOCK until minOf(routeXs.size - 1, (b + 1) * BLOCK)) {
+                val ax = routeXs[i]; val ay = routeYs[i]
+                if (abs(ax - bx) > reach && abs(routeXs[i + 1] - bx) > reach) continue
+                if (abs(ay - by) > reach && abs(routeYs[i + 1] - by) > reach) continue
+                sh.rectLine(sx(ax, ay), sy(ax, ay), sx(routeXs[i + 1], routeYs[i + 1]), sy(routeXs[i + 1], routeYs[i + 1]), ui.u * 0.55f)
+            }
         }
         sh.color = HERO
         for (l in heroLines) {
@@ -142,19 +155,31 @@ class GpsUnit(private val world: World, private val tracker: RouteTracker, priva
             if (abs(crumbX[i1] - bx) > reach) continue
             sh.rectLine(sx(crumbX[i0], crumbY[i0]), sy(crumbX[i0], crumbY[i0]), sx(crumbX[i1], crumbY[i1]), sy(crumbX[i1], crumbY[i1]), ui.u * 0.25f)
         }
-        // Landmarks: a small marker each, named once the shapes are done.
+        // Landmarks (towns, villages and the sights): a marker each, named once the shapes are done.
         val labels = ArrayList<Triple<Float, Float, String>>()
-        for (l in world.ground.scenery.landmarks) {
+        val shown = world.ground.scenery.landmarks.filter { abs(it.x - bx) <= reach * 1.5 && abs(it.y - by) <= reach * 1.5 }
+            .sortedBy { rank(it.kind) }
+        for (l in shown) {
             val lx = l.x.toFloat(); val ly = l.y.toFloat()
-            if (abs(lx - bx) > reach || abs(ly - by) > reach) continue
             val px = sx(lx, ly); val py = sy(lx, ly)
             if (px < x || px > x + w || py < mapY || py > mapY + mapH) continue
-            val r = ui.u * 0.55f
+            val place = l.kind == "Town" || l.kind == "Village"
+            val r = ui.u * if (l.kind == "Town") 0.8f else 0.55f
+            val e = ui.u * 0.15f
             sh.color = Color.WHITE
-            sh.rect(px - r - ui.u * 0.15f, py - r - ui.u * 0.15f, (r + ui.u * 0.15f) * 2, (r + ui.u * 0.15f) * 2)
-            sh.color = if (l.kind == "Peak") PEAK else POI
-            if (l.kind == "Peak") sh.triangle(px - r, py - r, px + r, py - r, px, py + r) else sh.rect(px - r, py - r, r * 2, r * 2)
-            if (zoom <= 1300) labels += Triple(px, py, l.name)
+            when {
+                place -> sh.circle(px, py, r + e, 16)
+                l.kind == "Summit" -> sh.triangle(px - r - e * 1.6f, py - r - e, px + r + e * 1.6f, py - r - e, px, py + r + e * 1.8f)
+                else -> sh.rect(px - r - e, py - r - e, (r + e) * 2, (r + e) * 2)
+            }
+            sh.color = when { place -> TOWN; l.kind == "Summit" -> PEAK; l.kind == "Waterfall" -> WATER; else -> POI }
+            when {
+                place -> sh.circle(px, py, r, 16)
+                l.kind == "Summit" -> sh.triangle(px - r, py - r, px + r, py - r, px, py + r)
+                else -> sh.rect(px - r, py - r, r * 2, r * 2)
+            }
+            // Towns are named zoomed further out than the sights.
+            if (zoom <= (if (place) 4000 else 1300)) labels += Triple(px, py, l.name)
         }
 
         // Position arrow.
@@ -165,7 +190,18 @@ class GpsUnit(private val world: World, private val tracker: RouteTracker, priva
         sh.triangle(cxs, cys + a, cxs - a * 0.65f, cys - a * 0.6f, cxs, cys - a * 0.25f)
         sh.triangle(cxs, cys + a, cxs, cys - a * 0.25f, cxs + a * 0.65f, cys - a * 0.6f)
         sh.end()
-        for ((px, py, name) in labels) ui.text(name, px + ui.u * 1.1f, py + ui.u * 0.6f, POI_TEXT)
+        // Names where they fit: to the right of the marker, else the left; one that would overlap a
+        // name already placed (they're placed towns first) is left off.
+        val placed = ArrayList<FloatArray>()
+        val th = ui.lineHeight()
+        for ((px, py, name) in labels) {
+            val tw = ui.textWidth(name)
+            val spots = listOf(px + ui.u * 1.1f, px - ui.u * 1.1f - tw)
+            val lx = spots.firstOrNull { cx -> cx >= x && cx + tw <= x + w && placed.none { overlaps(it, cx, py - th * 0.4f, tw, th) } } ?: continue
+            placed += floatArrayOf(lx, py - th * 0.4f, tw, th)
+            ui.rect(lx - ui.u * 0.2f, py - th * 0.4f - ui.u * 0.1f, tw + ui.u * 0.4f, th + ui.u * 0.2f, LABEL_BG)
+            ui.text(name, lx, py + ui.u * 0.6f, POI_TEXT)
+        }
         Gdx.gl.glDisable(GL20.GL_SCISSOR_TEST)
 
         // North pointer and scale.
@@ -237,6 +273,12 @@ class GpsUnit(private val world: World, private val tracker: RouteTracker, priva
         smoothHeading += dh * (1 - kotlin.math.exp(-dt * 4.0))
     }
 
+    private fun overlaps(r: FloatArray, x: Float, y: Float, w: Float, h: Float) =
+        x < r[0] + r[2] + ui0 && r[0] < x + w + ui0 && y < r[1] + r[3] && r[1] < y + h
+
+    /** Which landmarks get the map first when there isn't room for every name. */
+    private fun rank(kind: String) = when (kind) { "Town" -> 0; "Village" -> 1; "Summit" -> 2; "Waterfall" -> 3; else -> 4 }
+
     private fun compass(deg: Double) = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")[(((deg + 22.5) % 360) / 45).toInt()]
 
     private fun style(l: MapLine, pass: Int): Pair<Color, Float>? {
@@ -262,6 +304,12 @@ class GpsUnit(private val world: World, private val tracker: RouteTracker, priva
         private val ROUTE = Color(0.85f, 0.1f, 0.75f, 0.9f)
         private val POI = Color(0.45f, 0.28f, 0.12f, 1f)
         private val PEAK = Color(0.35f, 0.3f, 0.25f, 1f)
+        private val TOWN = Color(0.2f, 0.2f, 0.22f, 1f)
+        private val LABEL_BG = Color(0.96f, 0.95f, 0.9f, 0.75f)
+        /** Route points per block for culling. */
+        private const val BLOCK = 64
+        /** Gap kept between names. */
+        private const val ui0 = 4f
         private val POI_TEXT = Color(0.3f, 0.2f, 0.1f, 1f)
         private val CRUMB = Color(0.15f, 0.45f, 0.95f, 0.85f)
         private val HERO = Color(1f, 0.55f, 0.1f, 0.95f)

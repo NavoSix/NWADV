@@ -14,25 +14,32 @@ Hampshire's unmaintained Class VI roads.
   rough Class VI road with hero sections and a ford, and comes back out over gravel and pavement.
 - **Route generator.** Make your own from a seed and sliders, with a map of the route and its
   elevation profile as you go:
-  - **Length:** 2 to 30 miles.
+  - **Length:** 2 to 500 miles: a quick blast after work, or a week on the road. The slider
+    goes up by ratios, so short rides still get most of its travel.
+  - **One-way or loop:** a loop comes back round to where it set out, arriving along the road it
+    left on.
   - **Pavement** and **Class VI:** the share of each, with gravel making up the rest.
   - **Hills:** from flat to steep, both the road grades and the hills around them.
   - **Twists:** from straight to tight.
   - **Water:** brooks, fords, ponds, and a river under a bridge.
   - **Heroes:** how many hero sections the Class VI roads get.
-  - **Villages:** side roads with houses and farms, churches, stores, historical markers, and
-    landmarks to find.
+  - **Villages:** side roads with houses and farms, churches, stores and historical markers.
+    Long rides also pass through a bigger town every 40 to 60 km.
 - **Seeds.** The same seed and sliders always make the same route, so a friend can ride yours:
   read them the seed and settings. *Random* rolls a new one; < and > step through them. Your last
   few routes stay on the main menu.
 - **How a route is laid out.** A string of named roads: out along pavement, onto gravel, into
   the Class VI and back out, in the shares the sliders ask for (longer routes go round more than
-  once). Where the route turns onto the next road, the road it leaves carries on past the
+  once, meeting a highway every 60 km or so). A road that won't fit is taken back up and laid
+  another way, backing up a road or two if it has to. A loop follows a circle round a centre off
+  to one side, widening or tightening it so the distance left takes it the rest of the way
+  round, then comes home along a smooth curve. Where the route turns onto the next road, the road it leaves carries on past the
   junction. Rougher roads bend tighter and more often, highways sweep, and the route never
   comes back across itself. The land is shaped around it: roads climb at grades their kind can
   manage (highways about 6%, Class VI up to 17% and more in a hero section), with hills and
   ridges rising away from them, channels where brooks run, the land falling away below
-  overlooks, and level beds under ponds.
+  overlooks, and level beds under ponds. The land is made a kilometre square at a time as the
+  ride needs it (and the same every time), so a 500-mile route loads in seconds.
 - **Earthworks.** Where a road runs across a hillside it is cut into it: a steep bank of bare
   soil on the uphill side (blasted rock cuts in places on maintained roads) and a built-up fill
   slope on the downhill side. Bridges span between their ends; brooks are piped under
@@ -61,11 +68,16 @@ Hampshire's unmaintained Class VI roads.
   - Speed limit signs, curve warnings before tight bends, and "Brake for Moose" signs on the
     main roads.
   - All of this stays off Class VI roads and trails.
-- **Landmarks.** Each one is named on the GPS map, and a card names it as you ride past.
-  - Viewpoints, with the view cleared below them and a "Scenic view" sign.
-  - Named boulders and other big glacial erratics in the woods.
-  - Churches and general stores, New Hampshire historical markers, fire towers and waterfalls.
-  - Covered bridges, housed in barn-red walls and a roof you ride through.
+- **Places worth knowing.** Only towns, villages and the notable sights get a marker on the GPS
+  and a card as you ride by, and they're kept at least a mile apart:
+  - Towns and villages, with a green town-line sign on the way in and out.
+  - Summits (with a fire tower), named with their height.
+  - Waterfalls, and overlooks with the view cleared below them and a "Scenic view" sign.
+  - Now and then a big named boulder.
+  The rest (churches, general stores, historical markers, covered bridges, the other erratics in
+  the woods) are still there to see, just not announced. On the GPS, towns are named zoomed
+  further out than the sights, and a name that would overlap another is left off.
+- **Covered bridges,** housed in barn-red walls and a roof you ride through.
 - **Solid.** Buildings, silos, towers and big boulders stop the bike, just as trees do.
 - **Ride setup.** Choosing a route (the Sampler, one from the generator, or one of your recent
   routes) leads to the ride setup: the riding assists (difficulty, steering, ABS, traction and wheelie
@@ -261,7 +273,8 @@ nwadv-android*). To build locally you need JDK 17+ and the Android SDK:
 
 Desktop development flags include `--sampler` (ride the Northwoods Sampler), `--seed <n>` with
 `--miles`, `--pavement`, `--classvi`, `--hills`, `--twists`, `--water`, `--heroes` and
-`--villages` (0 to 1), `--generator` (open the route generator) and `--dump-scenery` (print what
+`--villages` (0 to 1) and `--loop`, `--generator` (open the route generator, on those settings
+if given) and `--dump-scenery` (print what
 was placed along the route).
 
 The Android module is only included when an Android SDK is found, so the game code can still be

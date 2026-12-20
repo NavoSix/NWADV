@@ -23,7 +23,11 @@ open class NwadvGame(val platform: Platform, private val startRoute: RouteParams
         System.getProperty("nwadv.paint")?.let { settings.setPaint(settings.bikeId, it) }
         when {
             System.getProperty("nwadv.garage") != null -> setScreen(com.northwoodsadv.ride.screens.BikeSelectScreen(this))
-            System.getProperty("nwadv.generator") != null -> setScreen(com.northwoodsadv.ride.screens.GeneratorScreen(this))
+            System.getProperty("nwadv.generator") != null -> {
+                // Development: with a route on the command line, open the generator on its settings.
+                if (startRoute != null) settings.generator = startRoute
+                setScreen(com.northwoodsadv.ride.screens.GeneratorScreen(this))
+            }
             // Development: a route on the command line rides it straight away.
             startRoute != null -> beginRide(startRoute)
             else -> setScreen(MenuScreen(this))
@@ -41,7 +45,7 @@ open class NwadvGame(val platform: Platform, private val startRoute: RouteParams
     /** Rides [params] with the settings as they are. */
     fun beginRide(params: RouteParams) {
         ownRoute = params.preset == null
-        routeKey = params.saveKey; routeHash = params.encode().hashCode()
+        routeKey = params.saveKey; routeHash = params.identity
         settings.rememberRoute(params)
         setScreen(LoadingScreen(this, params))
     }

@@ -54,7 +54,9 @@ jobs:
           mkdir -p release-assets
           cp android/build/outputs/apk/release/*.apk release-assets/nwadv-android-${GITHUB_REF_NAME}.apk
           cp desktop/build/distributions/*.zip release-assets/nwadv-desktop-${GITHUB_REF_NAME}.zip
-          gh release create "${GITHUB_REF_NAME}" \
-            --title "NWADV ${GITHUB_REF_NAME}" \
-            --generate-notes \
-            release-assets/*
+          if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "NWADV ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi
+          gh release upload "${GITHUB_REF_NAME}" release-assets/* --clobber

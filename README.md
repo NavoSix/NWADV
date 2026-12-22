@@ -1,5 +1,11 @@
 # Northwoods ADV
 
+## Downloads
+
+The first release is available from [GitHub Releases](https://github.com/NavoSix/NWADV/releases).
+Android builds are signed with the debug key for direct installation; use the desktop archive for
+development or desktop play.
+
 A motorcycle riding game for Android that recreates the rides the Northwoods ADV club takes around
 New Hampshire. Load a real `.gpx` file and ride it on real roads and terrain, following the route
 on a handlebar GPS. The focus is the riding: how a big adventure bike behaves on pavement, and on

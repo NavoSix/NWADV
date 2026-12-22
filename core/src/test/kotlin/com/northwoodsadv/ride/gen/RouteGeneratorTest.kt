@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 class RouteGeneratorTest {
     @Test fun sameSettingsSameRoute() {
@@ -31,12 +32,9 @@ class RouteGeneratorTest {
             val plan = RouteGenerator.plan(p)
             total++
             assertTrue(abs(plan.route.length - p.meters) < 80, "seed $seed: %.0f m of %.0f".format(plan.route.length, p.meters))
-            // Points more than 400 m apart along the route stay at least 25 m apart on the ground.
-            val r = plan.route
-            var close = false
-            for (i in 0 until r.size step 4) for (j in i + 80 until r.size step 4)
-                if (hypot(r.xs[i] - r.xs[j], r.ys[i] - r.ys[j]) < 25) { close = true; break }
-            if (close) crossings++
+            // Points more than 400 m apart along the route stay at least 25 m apart on the ground,
+            // except where it crosses itself at a crossroads.
+            if (RouteChecks.strayContact(plan) != null) crossings++
         }
         assertTrue(crossings <= total / 30, "$crossings of $total routes come back across themselves")
     }
@@ -98,7 +96,7 @@ class RouteGeneratorTest {
             val ratio = plan.route.length / p.meters
             if (loop) assertTrue(ratio in 0.9..1.2, "loop %.3f of the length".format(ratio))
             else assertEquals(1.0, ratio, 0.002)
-            assertTrue(selfCrossing(plan.route, loop) == null, "500 mi loop=$loop comes back across itself at ${selfCrossing(plan.route, loop)}")
+            RouteChecks.strayContact(plan)?.let { fail("500 mi loop=$loop comes back across itself at $it") }
             // Towns along the way, and a highway now and then.
             assertTrue(plan.nodes.count { it.tags["place"] == "town" } >= 10, "${plan.nodes.count { it.tags["place"] == "town" }} towns")
             assertTrue(plan.legs.count { it.kind == LegKind.HIGHWAY } >= 8)
@@ -117,7 +115,67 @@ class RouteGeneratorTest {
             assertTrue(abs(atan2(sin(b[2] - a[2]), cos(b[2] - a[2]))) < 0.3, "seed ${p.seed} $miles mi comes in at an angle")
             assertEquals(plan.profile.first(), plan.profile.last(), 0.5)
             assertTrue(r.length / p.meters in 0.88..1.2, "seed ${p.seed} $miles mi: %.3f of the length".format(r.length / p.meters))
-            assertTrue(selfCrossing(r, true) == null, "seed ${p.seed} $miles mi loop comes back across itself at ${selfCrossing(r, true)}")
+            RouteChecks.strayContact(plan)?.let { fail("seed ${p.seed} $miles mi loop comes back across itself at $it") }
+        }
+    }
+
+    @Test fun loopsAreIrregularAndCrossThemselvesAtCrossroads() {
+        val round = ArrayList<Double>()
+        var crossings = 0
+        for (seed in 1L..16L) {
+            val p = RouteParams(seed * 53, 30.0, loop = true, twists = (seed % 5) / 4.0, classVI = (seed % 4) / 3.0)
+            val plan = RouteGenerator.plan(p)
+            round += RouteChecks.roundness(plan.route)
+            crossings += plan.crossings.size
+            // Each crossroads is marked on both roads (for hero sections and logs to keep clear of).
+            assertEquals(plan.crossings.size * 2, plan.ways.sumOf { RouteGenerator.crossroads(it.tags).size }, "seed ${p.seed}")
+            RouteChecks.strayContact(plan)?.let { fail("seed ${p.seed}: comes near itself at $it") }
+            for ((k, g) in RouteChecks.crossingGeometry(plan).withIndex()) {
+                val (a, b) = plan.crossings[k]
+                assertTrue(g.first < 4.0, "seed ${p.seed}: passes %.1f m apart at the crossing".format(g.first))
+                assertTrue(g.second >= 45.0, "seed ${p.seed}: crosses at %.0f degrees".format(g.second))
+                // Both passes meet at one height, level across.
+                assertEquals(plan.heightAt(a), plan.heightAt(b), 0.05, "seed ${p.seed}: heights at the crossing")
+                for (s in listOf(a, b)) assertEquals(plan.heightAt(s - 15), plan.heightAt(s + 15), 0.15, "seed ${p.seed}: level across")
+            }
+        }
+        round.sort()
+        // A circle is 1; real loops are lumpy, stretched and dented (and cross themselves now and then).
+        assertTrue(round[round.size / 2] < 0.5, "median roundness %.2f".format(round[round.size / 2]))
+        assertTrue(crossings >= 3, "$crossings crossings in 16 loops")
+    }
+
+    @Test fun crossroadsAreFlushAndSigned() {
+        // One on maintained roads, and one where the Class VI is crossed.
+        crossroadsFlush((1L..60L).asSequence().map { RouteGenerator.plan(RouteParams(it * 71, 12.0, loop = true, classVI = 0.1)) }
+            .first { it.crossings.isNotEmpty() })
+        crossroadsFlush((1L..60L).asSequence().map { RouteGenerator.plan(RouteParams(it * 71, 12.0, loop = true, classVI = 0.7)) }
+            .first { pl -> pl.crossings.any { (a, b) -> pl.legAt(a).kind == LegKind.CLASS_VI || pl.legAt(b).kind == LegKind.CLASS_VI } })
+    }
+
+    private fun crossroadsFlush(plan: RoutePlan) {
+        val world = WorldBuilder().build(plan)
+        assertEquals(plan.crossings.size * 2, world.roads.sumOf { it.crossroads.size })
+        val p = DoubleArray(3)
+        for ((a, b) in plan.crossings) {
+            // Riding through it either way: no step or hump.
+            for (s in listOf(a, b)) {
+                var prev = Double.NaN; var worst = 0.0
+                var u = s - 25
+                while (u <= s + 25) {
+                    world.route.pointAt(u, p)
+                    val h = world.ground.height(p[0], p[1], micro = false)
+                    if (!prev.isNaN()) worst = maxOf(worst, abs(h - prev))
+                    prev = h; u += 0.5
+                }
+                assertTrue(worst < 0.06, "seed ${plan.params.seed}: a %.2f m step crossing at %.0f m".format(worst, s))
+            }
+            world.route.pointAt(a, p)
+            // Nothing rough left on the crossroads.
+            for (r in world.roads) for (c in r.crossroads) for (h in r.heroes)
+                assertTrue(c < h.s0 - 50 || c > h.s1 + 50, "hero section %.0f-%.0f on ${r.spec.name} over the crossroads at %.0f".format(h.s0, h.s1, c))
+            val j = world.ground.scenery.junctionNear(p[0], p[1], 15.0)
+            assertTrue(j != null && j.arms.size >= 4, "seed ${plan.params.seed}: crossroads at %.0f m has ${j?.arms?.size} arms".format(a))
         }
     }
 
@@ -133,22 +191,6 @@ class RouteGeneratorTest {
             val along = marked.map { plan.route.project(it.x, it.y)[0] }.sorted()
             for (i in 1 until along.size) assertTrue(along[i] - along[i - 1] > 990, "marks %.0f m apart".format(along[i] - along[i - 1]))
         }
-    }
-
-    /** Where a route comes within 25 m of itself more than 400 m further on (but not a loop's ends meeting), or null. */
-    private fun selfCrossing(r: com.northwoodsadv.ride.geo.Polyline, loop: Boolean): String? {
-        val grid = HashMap<Long, MutableList<Int>>()
-        fun k(x: Double, y: Double) = (Math.floorDiv(x.toLong(), 30L) shl 32) or (Math.floorDiv(y.toLong(), 30L) and 0xffffffffL)
-        for (i in 0 until r.size step 2) grid.getOrPut(k(r.xs[i], r.ys[i])) { ArrayList() } += i
-        for (i in 0 until r.size step 2) {
-            val cx = Math.floorDiv(r.xs[i].toLong(), 30L); val cy = Math.floorDiv(r.ys[i].toLong(), 30L)
-            for (a in -1..1) for (b in -1..1) for (j in grid[((cx + a) shl 32) or ((cy + b) and 0xffffffffL)] ?: continue) {
-                if (r.cum[j] - r.cum[i] < 400) continue
-                if (loop && r.cum[i] < 600 && r.length - r.cum[j] < 600) continue
-                if (hypot(r.xs[i] - r.xs[j], r.ys[i] - r.ys[j]) < 25) return "%.0f m and %.0f m".format(r.cum[i], r.cum[j])
-            }
-        }
-        return null
     }
 
     @Test fun settingsTravelAsText() {

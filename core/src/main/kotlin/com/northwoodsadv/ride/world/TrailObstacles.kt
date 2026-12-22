@@ -36,6 +36,7 @@ object TrailObstacles {
         if (Noise.rand(k, 0, seed) > 0.22 + 0.3 * road.spec.roughness) return false
         o.s = (k + 0.2 + 0.6 * Noise.rand(k, 1, seed)) * SLOT
         if (o.s < 45 || o.s > road.line.length - 45) return false // junctions stay clear
+        if (road.crossroads.any { abs(it - o.s) < 45 }) return false
         o.log = Noise.rand(k, 2, seed) < 0.55
         if (o.log) {
             o.angle = (Noise.rand(k, 3, seed) - 0.5) * 0.9

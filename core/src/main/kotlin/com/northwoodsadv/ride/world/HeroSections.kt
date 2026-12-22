@@ -67,7 +67,8 @@ object HeroSections {
     /** Spacing of the oversized boulders through a section. */
     const val ROCK_SLOT = 13.0
 
-    fun place(spec: RoadSpec, length: Double, seed: Int): List<HeroSection> {
+    /** Sections on a Class VI road [length] long, clear of the crossroads at [clear] (metres along it). */
+    fun place(spec: RoadSpec, length: Double, seed: Int, clear: List<Double> = emptyList()): List<HeroSection> {
         if (spec.kind != RoadKind.CLASS_VI || spec.width > MAX_WIDTH || spec.bridge || spec.tunnel || length < 2 * MARGIN + 200) return emptyList()
         val hs = seed + 4242
         val n = maxOf(1, Math.round(length / SLOT).toInt())
@@ -80,6 +81,7 @@ object HeroSections {
             if (hi < lo && !(n == 1 && length - 2 * MARGIN >= len)) continue
             val s0 = if (hi >= lo) lo + (hi - lo) * Noise.rand(k, 2, hs) else (length - len) / 2
             val s1 = s0 + len
+            if (clear.any { it > s0 - MARGIN && it < s1 + MARGIN }) continue
             val water = Noise.rand(k, 3, hs) < 0.65
             val ramp = 24.0 + 10.0 * Noise.rand(k, 4, hs)
             val bottom = if (water) 16.0 + 22.0 * Noise.rand(k, 5, hs) else 4.0 + 6.0 * Noise.rand(k, 5, hs)

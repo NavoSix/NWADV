@@ -293,7 +293,7 @@ object RoadFeatures {
         val half = r.halfWidth
         if (spec.isClassVI || rough >= 0.3) {
             // Ends of a road (junctions, trailheads) are where it gets graded: fade features in.
-            val k = Noise.smoothstep(5.0, 40.0, s) * Noise.smoothstep(5.0, 40.0, r.line.length - s)
+            val k = Noise.smoothstep(5.0, 40.0, s) * Noise.smoothstep(5.0, 40.0, r.line.length - s) * r.awayFromCrossroads(s)
             if (k <= 0) return
             val h0 = out.height; val s0 = out.surface
             val hero = r.heroAt(s)

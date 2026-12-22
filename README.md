@@ -17,7 +17,8 @@ Hampshire's unmaintained Class VI roads.
   - **Length:** 2 to 500 miles: a quick blast after work, or a week on the road. The slider
     goes up by ratios, so short rides still get most of its travel.
   - **One-way or loop:** a loop comes back round to where it set out, arriving along the road it
-    left on.
+    left on. No two loops are the same shape: lumpy, stretched, dented, and now and then crossing
+    themselves, like real rides.
   - **Pavement** and **Class VI:** the share of each, with gravel making up the rest.
   - **Hills:** from flat to steep, both the road grades and the hills around them.
   - **Twists:** from straight to tight.
@@ -31,11 +32,15 @@ Hampshire's unmaintained Class VI roads.
 - **How a route is laid out.** A string of named roads: out along pavement, onto gravel, into
   the Class VI and back out, in the shares the sliders ask for (longer routes go round more than
   once, meeting a highway every 60 km or so). A road that won't fit is taken back up and laid
-  another way, backing up a road or two if it has to. A loop follows a circle round a centre off
-  to one side, widening or tightening it so the distance left takes it the rest of the way
-  round, then comes home along a smooth curve. Where the route turns onto the next road, the road it leaves carries on past the
-  junction. Rougher roads bend tighter and more often, highways sweep, and the route never
-  comes back across itself. The land is shaped around it: roads climb at grades their kind can
+  another way, backing up a road or two if it has to. A loop rides out by way of a handful of
+  waypoints scattered unevenly round the start (near and far, often stretched one way, sometimes
+  doubling back across the middle), adds a detour if there's ride to spare, and heads for home
+  once what's left is about what it takes to get back (judged by how winding its roads have been
+  so far), coming in from behind the start along a smooth curve. Where the route turns onto the
+  next road, the road it leaves carries on past the junction. Rougher roads bend tighter and more
+  often, highways sweep, and the route never runs alongside itself. It may cross itself, though,
+  at a crossroads: well across (50 degrees or more), away from other junctions, with both roads
+  graded to meet level and flat there (no bank), and no hero section or fallen tree on it. The land is shaped around it: roads climb at grades their kind can
   manage (highways about 6%, Class VI up to 17% and more in a hero section), with hills and
   ridges rising away from them, channels where brooks run, the land falling away below
   overlooks, and level beds under ponds. The land is made a kilometre square at a time as the

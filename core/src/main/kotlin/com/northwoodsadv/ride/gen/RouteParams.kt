@@ -64,7 +64,7 @@ data class RouteParams(
         const val MIN_MILES = 2.0
         const val MAX_MILES = 500.0
         /** Bumped when the same settings would make a different route (rides saved before then start afresh). */
-        const val GENERATOR = 2
+        const val GENERATOR = 3
 
         /**
          * The ride that comes with the game: five miles over every kind of road, from a village

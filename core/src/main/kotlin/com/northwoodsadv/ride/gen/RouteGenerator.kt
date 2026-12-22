@@ -62,6 +62,8 @@ class RoutePlan(
     val ponds: List<GenPond>,
     val nodes: List<GenNode>,
     val dips: List<GenDip>,
+    /** Where the route crosses itself: route distances of the earlier and the later pass. */
+    val crossings: List<Pair<Double, Double>> = emptyList(),
 ) {
     fun heightAt(s: Double): Double {
         val f = (s / RouteGenerator.STEP).coerceIn(0.0, (profile.size - 1).toDouble())
@@ -115,6 +117,8 @@ object RouteGenerator {
 
         // The route, every STEP metres.
         val xs = ArrayList<Double>(); val ys = ArrayList<Double>(); val hd = ArrayList<Double>()
+        /** The kind of road at each point. */
+        private val pk = ArrayList<LegKind>()
         val legs = ArrayList<Leg>()
         val legTags = ArrayList<Map<String, String>>()
         val ways = ArrayList<GenWay>()
@@ -207,42 +211,111 @@ object RouteGenerator {
         private var home0 = 0.0
         private var total = 0.0
         /**
-         * A loop goes round a centre ([ccx], [ccy]), anticlockwise for [spin] 1: [phiDone] is how far
-         * round it has got (radians), [arcDone] how much ground that covered round the circle.
+         * A loop rides out by way of a few waypoints ([guide], the next one [wi]) scattered unevenly
+         * round the start, so no two loops are the same shape; once what's left of the ride is about
+         * what it takes to get back, it's [homing].
          */
-        private var spin = 1.0
-        private var ccx = 0.0; private var ccy = 0.0; private var r0 = 0.0
-        private var phiDone = 0.0; private var lastAng = 0.0; private var arcDone = 0.0
+        private val guide = ArrayList<DoubleArray>()
+        private var wi = 0
+        private var homing = false
+        private var guideGap = 0.0
+        /** Straight-line distance between the waypoints reached so far, the last one reached, and the ride to it. */
+        private var sdone = 0.0; private var lwx = 0.0; private var lwy = 0.0; private var psW = 0.0
+        /** Homing, and come round behind the start: in to it now. */
+        private var lined = false
+        /** Road ridden per metre of straight-line progress: as it's gone so far, once there's enough to tell. */
+        private fun slack() = if (sdone > 1500 && psW > 0) (psW / sdone).coerceIn(1.05, 2.4) else HOME_SLACK
         /** A loop got home before its last leg (it ends there). */
         private var arrived = false
 
-        /** The heading the route is making for: straight on, or (a loop) round its circle. */
+        /** The heading the route is making for: straight on, or (a loop) its next waypoint, then home. */
         private fun home(): Double {
             if (!p.loop) return home0
-            val dx = px - ccx; val dy = py - ccy; val r = hypot(dx, dy)
-            val left = 2 * PI - phiDone
-            // How much of the road's length goes into getting round (the rest is bends): the circle
-            // widens or tightens so what's left of the ride takes it the rest of the way round, and
-            // comes back to the start's radius at the end.
-            val eff = if (ps > 2000) (arcDone / ps).coerceIn(0.4, 1.0) else 0.8
-            val want = if (left > 0.05) ((total - ps) * eff / left).coerceIn(0.5 * r0, 2 * r0) else 2 * r0
-            val rd = r0 + (want - r0) * Noise.smoothstep(0.0, 1.0, left)
-            val corr = ((r - rd) / rd * 3).coerceIn(-1.1, 1.1)
-            val round = atan2(dy, dx) + spin * (PI / 2 + corr)
-            // Nearly round (or past it): make for a point behind the start, to come in the way it set out.
-            val w = 1 - Noise.smoothstep(0.15, 0.6, left)
-            if (w <= 0) return round
-            val ax = -cos(home0) * APPROACH * 1.5 - px; val ay = -sin(home0) * APPROACH * 1.5 - py
-            return round + wrap(atan2(ay, ax) - round) * w
+            // Home is a point behind the start, to come in the way the ride set out.
+            val ax = -cos(home0) * APPROACH * 1.5; val ay = -sin(home0) * APPROACH * 1.5
+            if (!homing && ps + hypot(ax - px, ay - py) * slack() >= total) {
+                homing = true
+                if (DEBUG) println("gen: homing at %.0f of %.0f m, %.0f m out, waypoint $wi/${guide.size}".format(ps, total, hypot(ax - px, ay - py)))
+            }
+            // Back with a good deal of the ride still to go: out again.
+            if (homing && ps + hypot(ax - px, ay - py) * slack() < total * 0.85 && excursion(ax, ay)) { homing = false; lined = false }
+            while (!homing) {
+                if (wi >= guide.size && !excursion(ax, ay)) { homing = true; break }
+                val w = guide[wi]
+                if (hypot(w[0] - px, w[1] - py) < w[2]) {
+                    sdone += hypot(px - lwx, py - lwy); lwx = px; lwy = py; psW = ps
+                    wi++; continue
+                }
+                return atan2(w[1] - py, w[0] - px)
+            }
+            // Round behind the start, then in to it, the way the ride set out.
+            if (!lined && hypot(ax - px, ay - py) < 120) lined = true
+            return if (lined) atan2(-py, -px) else atan2(ay - py, ax - px)
         }
 
-        /** Keeps track of how far round its circle a loop has come, after each step. */
-        private fun trackRound(step: Double) {
-            if (!p.loop) return
-            val dx = px - ccx; val dy = py - ccy
-            val a = atan2(dy, dx)
-            val d = spin * wrap(a - lastAng)
-            phiDone += d; arcDone += d * hypot(dx, dy); lastAng = a
+        /**
+         * The waypoints are all ridden and there's ride to spare: a lobe off to the side (two more
+         * waypoints), as big as what's left of the ride can take in and still get home. False if
+         * there isn't enough left to bother.
+         */
+        private fun excursion(ax: Double, ay: Double): Boolean {
+            val left = (total - ps) / slack()
+            val dh = hypot(ax - px, ay - py)
+            if (left < dh + 150) return false
+            val side = if (rng.nextBoolean()) 1 else -1
+            val th = atan2(ay - py, ax - px) + side * (0.7 + 0.8 * rng.nextDouble())
+            val th2 = th + side * (0.8 + 0.5 * rng.nextDouble())
+            // Out L, across, and home: the whole of it comes to what's left.
+            fun path(l: Double): Double {
+                val x1 = px + cos(th) * l; val y1 = py + sin(th) * l
+                val x2 = px + cos(th2) * l; val y2 = py + sin(th2) * l
+                return l + hypot(x2 - x1, y2 - y1) + hypot(ax - x2, ay - y2)
+            }
+            var lo = 0.0; var hi = left
+            repeat(30) { val l = (lo + hi) / 2; if (path(l) > left) hi = l else lo = l }
+            if (lo < 100) return false
+            val r = max(60.0, lo * 0.25)
+            guide += doubleArrayOf(px + cos(th) * lo, py + sin(th) * lo, r)
+            guide += doubleArrayOf(px + cos(th2) * lo, py + sin(th2) * lo, r)
+            return true
+        }
+
+        /**
+         * A loop's waypoints: four to eight of them unevenly round a centre off to the side it turns
+         * to, near and far, the whole thing often stretched one way; now and then two swap places or
+         * the ride cuts back across the middle, so it crosses itself, the way real rides do. Scaled
+         * so riding them takes most of the ride's length.
+         */
+        private fun makeGuide() {
+            val spin = if (rng.nextBoolean()) 1.0 else -1.0
+            val cx = -sin(home0) * spin; val cy = cos(home0) * spin
+            val a0 = atan2(-cy, -cx)
+            val k = 4 + rng.nextInt(5)
+            val pts = ArrayList<DoubleArray>()
+            for (i in 1..k) {
+                val a = a0 + spin * (2 * PI * (i + (rng.nextDouble() - 0.5) * 0.6) / (k + 1))
+                val r = 0.3 + 1.3 * rng.nextDouble()
+                pts += doubleArrayOf(cx + cos(a) * r, cy + sin(a) * r, 0.0)
+            }
+            if (rng.nextDouble() < 0.6) { val i = rng.nextInt(k - 1); val t = pts[i]; pts[i] = pts[i + 1]; pts[i + 1] = t }
+            if (rng.nextDouble() < 0.35) {
+                val a = rng.nextDouble() * 2 * PI; val r = 0.3 * rng.nextDouble()
+                pts.add(1 + rng.nextInt(pts.size - 1), doubleArrayOf(cx + cos(a) * r, cy + sin(a) * r, 0.0))
+            }
+            // Stretched along a random axis (about the centre).
+            val b = rng.nextDouble() * PI; val squash = 0.45 + 0.55 * rng.nextDouble()
+            val ex = cos(b); val ey = sin(b)
+            for (q in pts) {
+                val u = (q[0] - cx) * ex + (q[1] - cy) * ey; val v = (-(q[0] - cx) * ey + (q[1] - cy) * ex) * squash
+                q[0] = cx + u * ex - v * ey; q[1] = cy + u * ey + v * ex
+            }
+            var len = 0.0; var lx = 0.0; var ly = 0.0
+            for (q in pts) { len += hypot(q[0] - lx, q[1] - ly); lx = q[0]; ly = q[1] }
+            len += hypot(lx, ly)
+            val f = total * GUIDE_SHARE / len
+            guideGap = total * GUIDE_SHARE / (pts.size + 1)
+            // (Each with how near is near enough to make for the next.)
+            for (q in pts) { q[0] *= f; q[1] *= f; q[2] = max(60.0, guideGap * 0.3); guide += q }
         }
 
         fun walk(): Boolean {
@@ -250,13 +323,8 @@ object RouteGenerator {
             total = plan.sumOf { it.second }
             pth = rng.nextDouble() * 2 * PI
             home0 = pth
-            spin = if (rng.nextBoolean()) 1.0 else -1.0
-            // A loop's circle: its centre off to the side it turns to, as big as the ride would make
-            // it if four-fifths of the road went into getting round.
-            r0 = total * 0.8 / (2 * PI)
-            ccx = -sin(home0) * spin * r0; ccy = cos(home0) * spin * r0
-            lastAng = atan2(-ccy, -ccx)
-            xs += px; ys += py; hd += pth
+            if (p.loop) makeGuide()
+            xs += px; ys += py; hd += pth; pk += curKind
             val names = plan.map { names.road(it.first) }
             val tags = plan.indices.map { roadTags(plan[it].first, names[it]) }
             // Where things stood before each leg, so a leg that doesn't fit can be taken back up.
@@ -268,12 +336,13 @@ object RouteGenerator {
             var li = 0
             while (li < plan.size) {
                 val (kind, length) = plan[li]
-                if (marks.size <= li) marks += Mark(intArrayOf(xs.size, ways.size, occLog.size, routeLog.size), doubleArrayOf(px, py, pth, ps, off, phiDone, lastAng, arcDone))
+                if (marks.size <= li) marks += Mark(intArrayOf(xs.size, ways.size, occLog.size, routeLog.size, guide.size, selfX.size), doubleArrayOf(px, py, pth, ps, off, wi.toDouble(), if (homing) 1.0 else 0.0, sdone, lwx, lwy, psW, if (lined) 1.0 else 0.0))
                 val m = marks[li]
                 if (tries[li] > 0) {
                     rollback(m.sizes)
                     px = m.state[0]; py = m.state[1]; pth = m.state[2]; ps = m.state[3]; off = m.state[4]
-                    phiDone = m.state[5]; lastAng = m.state[6]; arcDone = m.state[7]
+                    wi = m.state[5].toInt(); homing = m.state[6] > 0
+                    sdone = m.state[7]; lwx = m.state[8]; lwy = m.state[9]; psW = m.state[10]; lined = m.state[11] > 0
                 }
                 // Out of tries here: back up and lay the leg before another way. Out of those too:
                 // start again (or, on the last attempt, lay it regardless, so there's always a route).
@@ -305,10 +374,12 @@ object RouteGenerator {
         }
 
         private fun rollback(mark: IntArray) {
-            while (xs.size > mark[0]) { xs.removeAt(xs.size - 1); ys.removeAt(ys.size - 1); hd.removeAt(hd.size - 1) }
+            while (xs.size > mark[0]) { xs.removeAt(xs.size - 1); ys.removeAt(ys.size - 1); hd.removeAt(hd.size - 1); pk.removeAt(pk.size - 1) }
             while (ways.size > mark[1]) ways.removeAt(ways.size - 1)
             while (occLog.size > mark[2]) { val l = occ[occLog.removeAt(occLog.size - 1)]!!; l.removeAt(l.size - 1) }
             while (routeLog.size > mark[3]) { val l = routeOcc[routeLog.removeAt(routeLog.size - 1)]!!; l.removeAt(l.size - 1) }
+            while (guide.size > mark[4]) guide.removeAt(guide.size - 1)
+            while (selfX.size > mark[5]) selfX.removeAt(selfX.size - 1)
         }
 
         /** The road we leave carries on past the junction; we turn onto the next one. */
@@ -328,6 +399,7 @@ object RouteGenerator {
          */
         private fun layLeg(kind: LegKind, endAt: Double, legSalt: Int, last: Boolean, strict: Boolean, stubTag: Double): Boolean {
             curStub = stubTag
+            curKind = kind; curEnd = endAt; xOld = -1
             // Bends: the road weaves about the way it's going, rougher roads more widely and more
             // often, and never tighter than its kind allows.
             val (kmax, wl, amp) = when (kind) {
@@ -340,12 +412,19 @@ object RouteGenerator {
             arrived = false
             while (true) {
                 val far = hypot(px, py)
-                if (p.loop && ps + far > total * 0.92 && 2 * PI - phiDone < 1.0) {
-                    // Nearly round: every 25 m, once it's within reach, see whether a smooth curve can
-                    // bring it in (it may get home a leg or two early, and end there).
-                    if (t > 0 && xs.size % 5 == 0 && far < 5000 && closeHome(kmax, strict)) { arrived = true; break }
+                if (p.loop && homing && (ps + far * 1.1 >= total * 0.99 || far < 600 && ps + far * 1.1 >= total * 0.9)) {
+                    // Making for home: every 25 m, once it's within reach, see whether a smooth curve
+                    // can bring it in (it may get home a leg or two early, and end there).
+                    if (t > 0 && xs.size % 5 == 0 && far < 5000 && closeHome(kmax, strict)) {
+                        if (DEBUG) println("gen: home at %.0f of %.0f m".format(ps, total))
+                        arrived = true; break
+                    }
                 }
-                if (p.loop && last) { if (ps > total * 1.3) { straightHome(); arrived = true; break } }
+                if (p.loop && last) {
+                    // Overrunning: take a tighter curve home if that's what it takes, and failing that, go straight.
+                    if (ps > total * 1.1 && far < 5000 && closeHome(kmax * 2.5, strict = true)) { arrived = true; break }
+                    if (ps > total * 1.3) { straightHome(); arrived = true; break }
+                }
                 else if (ps >= endAt - STEP / 2 && t > 0) break
                 val wiggle = amp * tw * (2 * fbm1(t / (wl * (1.4 - 0.6 * p.twists)), legSeed) - 1) * 1.5
                 // (A loop keeps nearer its circle: half the zig-zag.)
@@ -357,7 +436,6 @@ object RouteGenerator {
                 pth += k * STEP
                 px += cos(pth) * STEP; py += sin(pth) * STEP
                 ps += STEP; t += STEP
-                trackRound(STEP)
                 if (strict && tooClose(px, py, xs.size, t)) return false
                 addPoint()
             }
@@ -391,7 +469,7 @@ object RouteGenerator {
                 val h = atan2(y - line.ys[i - 1], x - line.xs[i - 1])
                 if (abs(wrap(h - prev)) > kmax * 1.4 * STEP + 1e-9) return false
                 prev = h
-                if (strict && i < line.size - 2 && tooClose(x, y, xs.size + outX.size, 200.0)) return false
+                if (strict && i < line.size - 2 && tooClose(x, y, xs.size + outX.size, 200.0, cross = false)) return false
                 outX += x; outY += y; outH += h
             }
             if (abs(wrap(home0 - prev)) > 0.15) return false
@@ -401,7 +479,7 @@ object RouteGenerator {
         }
 
         private fun addPoint() {
-            xs += px; ys += py; hd += pth
+            xs += px; ys += py; hd += pth; pk += curKind
             val k = key(px, py)
             routeOcc.getOrPut(k) { ArrayList() } += xs.size - 1
             routeLog += k
@@ -409,7 +487,7 @@ object RouteGenerator {
 
         /** A loop that couldn't find its way home in time: straight back to the start. */
         private fun straightHome(): Boolean {
-            if (DEBUG) println("gen: straight home from %.0f m, round %.2f, along %.0f side %.0f".format(hypot(px, py), phiDone / (2 * PI), px * cos(home0) + py * sin(home0), -px * sin(home0) + py * cos(home0)))
+            if (DEBUG) println("gen: straight home from %.0f m, waypoint $wi/${guide.size}, along %.0f side %.0f".format(hypot(px, py), px * cos(home0) + py * sin(home0), -px * sin(home0) + py * cos(home0)))
             val d = hypot(px, py)
             val n = (d / STEP).toInt()
             val a = atan2(-py, -px)
@@ -419,20 +497,87 @@ object RouteGenerator {
         }
 
         /** Near the start, where a loop comes home, the route may meet itself. */
-        private fun homeGround(j: Int) = p.loop && 2 * PI - phiDone < 1.0 && j * STEP < 250
+        private fun homeGround(j: Int) = p.loop && homing && j * STEP < 100
 
         /** The stub left at the junction the leg being laid starts from (it's trimmed afterwards instead). */
         private var curStub = Double.NaN
 
-        private fun tooClose(x: Double, y: Double, i: Int, tInLeg: Double): Boolean {
+        // The leg being laid, and a crossing of the route's earlier pass under way: the point of it
+        // being crossed ([xOld]), where the crossing began ([xFrom]) and which side it came from.
+        private var curKind = LegKind.PAVED; private var curEnd = 0.0
+        private var xOld = -1; private var xFrom = 0; private var xSide = 0.0
+        /** Where the route crosses itself: route indices of the earlier and later pass. */
+        private val selfX = ArrayList<IntArray>()
+
+        private fun tooClose(x: Double, y: Double, i: Int, tInLeg: Double, cross: Boolean = true): Boolean {
             val cx = floor(x / CELL).toLong(); val cy = floor(y / CELL).toLong()
+            var near = -1; var nearD = limit
             for (a in -1..1) for (b in -1..1) {
                 val list = routeOcc[((cx + a) shl 32) or ((cy + b) and 0xffffffffL)] ?: continue
-                for (j in list) if (j < i - 60 && !homeGround(j) && hypot(xs[j] - x, ys[j] - y) < limit) return true
+                for (j in list) if (j < i - 60 && !homeGround(j)) {
+                    val d = hypot(xs[j] - x, ys[j] - y)
+                    if (d < nearD) { nearD = d; near = j }
+                }
+            }
+            // Close to where it's been is all right only to cross it, cleanly, at a crossroads.
+            if (near >= 0) {
+                if (!cross) return true
+                if (xOld >= 0) {
+                    if (abs(near - xOld) > 30 || (i - xFrom) * STEP > CROSS_SPAN) return true
+                } else {
+                    if (!canCross(near, i, tInLeg)) return true
+                    xOld = near; xFrom = i; xSide = side(near, x, y)
+                }
+            } else if (xOld >= 0) {
+                // Out the far side: a crossing (if it's square enough where they actually meet). Back
+                // out the way it came in: just too close.
+                if (side(xOld, x, y) * xSide > 0) return true
+                if (!recordCrossing(i, x, y)) return true
+                xOld = -1
             }
             // The roads left at junctions (but not the one we just turned off, right at the junction).
             if (tInLeg > 120 && clearance(x, y, limit, curStub) < limit) return true
             return false
+        }
+
+        private fun side(j: Int, x: Double, y: Double) = cos(hd[j]) * (y - ys[j]) - sin(hd[j]) * (x - xs[j])
+
+        /**
+         * Whether the route, at point [i], may cross its earlier pass at [j]: well across it, clear
+         * of junctions, other crossings and the start, and not just a few hundred metres after it
+         * was there. (Hero sections and fallen trees keep clear of a crossroads on the Class VI.)
+         */
+        private fun canCross(j: Int, i: Int, tInLeg: Double): Boolean {
+            if (abs(sin(wrap(pth - hd[j]))) < CROSS_SIN) return false
+            if ((i - j) * STEP < 1000 || j * STEP < 400) return false
+            if (tInLeg < 150 || curEnd - ps < CROSS_SPAN + 100) return false
+            val sj = j * STEP
+            if (legs.any { abs(it.s0 - sj) < 150 || abs(it.s1 - sj) < 150 }) return false
+            for (c in selfX) for (q in c) if (abs(q - j) * STEP < 400 || abs(q - i) * STEP < 400) return false
+            return true
+        }
+
+        /** The crossing just made, at the closest pair of points of the two passes; false if it's too shallow there. */
+        private fun recordCrossing(i: Int, x: Double, y: Double): Boolean {
+            var best = Double.MAX_VALUE; var bj = xOld; var bk = xFrom
+            for (k in xFrom..i) {
+                val kx = if (k < xs.size) xs[k] else x; val ky = if (k < ys.size) ys[k] else y
+                for (j in max(0, xOld - 40)..min(xs.size - 1, xOld + 40)) {
+                    val d = hypot(xs[j] - kx, ys[j] - ky)
+                    if (d < best) { best = d; bj = j; bk = k }
+                }
+            }
+            val hk = if (bk < hd.size) hd[bk] else pth
+            if (abs(sin(wrap(hk - hd[bj]))) < CROSS_SIN) return false
+            // Away from the crossroads itself, the two roads keep apart (a twisty road can come
+            // round to meet the one it just crossed).
+            for (k in xFrom..i) {
+                val kx = if (k < xs.size) xs[k] else x; val ky = if (k < ys.size) ys[k] else y
+                for (j in max(0, xOld - 50)..min(xs.size - 1, xOld + 50))
+                    if (abs(j - bj) * STEP > 90 && hypot(xs[j] - kx, ys[j] - ky) < 35) return false
+            }
+            selfX += intArrayOf(bj, bk)
+            return true
         }
 
         /** How close the route may come to itself: less fussy on later tries. */
@@ -444,10 +589,12 @@ object RouteGenerator {
             for (a in -3..3) for (b in -3..3) {
                 val list = routeOcc[((cx + a) shl 32) or ((cy + b) and 0xffffffffL)] ?: continue
                 for (j in list) {
-                    if (j > i - 80 || p.loop && 2 * PI - phiDone < 1.0 && j * STEP < 1500) continue
+                    if (j > i - 80 || p.loop && homing && j * STEP < 600) continue
                     val dx = x - xs[j]; val dy = y - ys[j]; val d = hypot(dx, dy)
                     if (d < 1 || d > 320) continue
-                    val w = (1 - d / 320).let { it * it }
+                    // Running alongside is what to keep away from; heading across, it may cross.
+                    val par = cos(th - hd[j])
+                    val w = (1 - d / 320).let { it * it } * (0.15 + 0.85 * par * par)
                     rx += dx / d * w; ry += dy / d * w
                 }
             }
@@ -553,7 +700,7 @@ object RouteGenerator {
             water()
             landmarks(profile)
             spaceMarkers(route)
-            return RoutePlan(p, route, legs, profile, ways, ponds, nodes, dips)
+            return RoutePlan(p, route, legs, profile, ways, ponds, nodes, dips, selfX.map { it[0] * STEP to it[1] * STEP })
         }
 
         /** Planned heights: grades within what each kind of road climbs, kept between valley and hilltop heights. */
@@ -580,7 +727,36 @@ object RouteGenerator {
             val out = DoubleArray(n) { i -> var sum = 0.0; var c = 0; for (k in max(0, i - r)..min(n - 1, i + r)) { sum += h[k]; c++ }; sum / c }
             // A loop ends at the height it started at: the difference is spread over the whole ride.
             if (p.loop && n > 1) { val d = out[n - 1] - out[0]; for (i in 0 until n) out[i] -= d * i / (n - 1) }
+            meet(out)
             return out
+        }
+
+        /**
+         * Where the route crosses itself both passes are at one height: each is eased to meet the
+         * other (gently: over as far as keeps the extra grade under 3%), and level across the
+         * crossroads. A loop's two ends are held together the same way.
+         */
+        private fun meet(out: DoubleArray) {
+            val n = out.size
+            if (selfX.isEmpty() || n < 2) return
+            val pairs = selfX.map { it[0].coerceIn(0, n - 1) to it[1].coerceIn(0, n - 1) } + (if (p.loop) listOf(0 to n - 1) else emptyList())
+            repeat(12) {
+                for ((a, b) in pairs) {
+                    val target = (out[a] + out[b]) / 2
+                    for (c in intArrayOf(a, b)) {
+                        val d = target - out[c]
+                        if (abs(d) < 1e-4) continue
+                        val reach = max(150.0, abs(d) / 0.03)
+                        val m = (reach / STEP).toInt()
+                        for (k in max(0, c - m)..min(n - 1, c + m)) out[k] += d * (1 - Noise.smoothstep(40.0, reach, abs(k - c) * STEP))
+                    }
+                }
+            }
+            for ((a, b) in pairs) {
+                val h = (out[a] + out[b]) / 2
+                for (c in intArrayOf(a, b)) for (k in max(0, c - 12)..min(n - 1, c + 12))
+                    out[k] += (h - out[k]) * (1 - Noise.smoothstep(25.0, 60.0, abs(k - c) * STEP))
+            }
         }
 
         /** Bridge crossings chosen for the paved legs, as route distances (decided before the ways are cut). */
@@ -612,7 +788,10 @@ object RouteGenerator {
         private fun addRouteWay(tags: Map<String, String>, s0: Double, s1: Double) {
             val i0 = (s0 / STEP).roundToInt().coerceIn(0, xs.size - 1); val i1 = (s1 / STEP).roundToInt().coerceIn(0, xs.size - 1)
             if (i1 - i0 < 1) return
-            ways += GenWay(id(), tags, DoubleArray(i1 - i0 + 1) { xs[i0 + it] }, DoubleArray(i1 - i0 + 1) { ys[i0 + it] })
+            // Where the route crosses this road (metres along it), for what's built on it to keep clear of.
+            val at = selfX.flatMap { it.toList() }.filter { it > i0 && it < i1 }.sorted().map { (it - i0) * STEP }
+            val t = if (at.isEmpty()) tags else tags + (CROSSROADS to at.joinToString(",") { "%.0f".format(java.util.Locale.ROOT, it) })
+            ways += GenWay(id(), t, DoubleArray(i1 - i0 + 1) { xs[i0 + it] }, DoubleArray(i1 - i0 + 1) { ys[i0 + it] })
         }
 
         /** Where brooks cross the route, and which of them are rivers under a bridge. */
@@ -620,7 +799,9 @@ object RouteGenerator {
             if (p.water <= 0.0) return
             val len = (xs.size - 1) * STEP
             val junctions = legs.drop(1).map { it.s0 }
-            fun okAt(s: Double) = s > 150 && s < len - 150 && junctions.none { abs(it - s) < 120 } && crossings.none { abs(it - s) < 300 }
+            val crossroads = selfX.flatMap { listOf(it[0] * STEP, it[1] * STEP) }
+            fun okAt(s: Double) = s > 150 && s < len - 150 && junctions.none { abs(it - s) < 120 } && crossings.none { abs(it - s) < 300 } &&
+                crossroads.none { abs(it - s) < 250 }
             // Every Class VI road long enough gets a ford.
             for (leg in legs.filter { it.kind == LegKind.CLASS_VI && it.length > 500 }) {
                 for (tries in 0 until 20) {
@@ -886,11 +1067,25 @@ object RouteGenerator {
     private const val LEG_TRIES = 8
     /** How far behind the start a loop lines up to come home. */
     private const val APPROACH = 220.0
+    /** Road ridden per metre of straight-line distance, making for home (until the ride shows otherwise). */
+    private const val HOME_SLACK = 1.15
+    /** A loop's waypoints take this much of its length to ride round (the rest is bends). */
+    private const val GUIDE_SHARE = 0.8
+    /** The route crosses itself at no shallower than 50 degrees... */
+    private const val CROSS_SIN = 0.766
+    /** ...and gets across within this many metres of first coming near. */
+    private const val CROSS_SPAN = 260.0
     /** How close the road carrying on past a junction may come to the road the route turned onto. */
     private const val STUB_CLEAR = 70.0
     private const val MIN_LEG = 250.0
     /** Tag on the places the GPS marks and the ride announces. */
     const val MARKER = "nwadv:marker"
+    /** Tag on a road the route crosses: where, in metres along it ("120,2210"). */
+    const val CROSSROADS = "nwadv:crossroads"
+
+    /** The [CROSSROADS] of a way's tags. */
+    fun crossroads(tags: Map<String, String>): List<Double> =
+        tags[CROSSROADS]?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() } ?: emptyList()
     /** How close (m) two marked places may be. */
     const val MARKER_GAP = 1500.0
 

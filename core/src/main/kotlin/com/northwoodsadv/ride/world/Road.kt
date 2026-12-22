@@ -7,6 +7,7 @@ import com.northwoodsadv.ride.terrain.Elevation
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.hypot
 
 /**
  * A road (or trail) in the world with an elevation profile along it.
@@ -27,13 +28,22 @@ class Road(
      * too, so pieces of one road meet at the same height.
      */
     before: Polyline? = null, after: Polyline? = null,
+    /** Where another road crosses it (metres along it): kept clear of hero sections, logs and ruts. */
+    val crossroads: List<Double> = emptyList(),
 ) {
     val seed = seedFor(id)
     val halfWidth = spec.width / 2
     private val profile: FloatArray
     private val bank: FloatArray
     /** The hard stretches of a Class VI road (see [HeroSections]). */
-    val heroes: List<HeroSection> = HeroSections.place(spec, line.length, seed)
+    val heroes: List<HeroSection> = HeroSections.place(spec, line.length, seed, crossroads)
+
+    /** 0 at a crossroads, easing to 1 by 40 m from it: how much of the trail's roughness shows. */
+    fun awayFromCrossroads(s: Double): Double {
+        var k = 1.0
+        for (c in crossroads) k *= Noise.smoothstep(5.0, 40.0, abs(s - c))
+        return k
+    }
 
     init {
         val n = floor(line.length / STEP).toInt() + 2
@@ -110,6 +120,15 @@ class Road(
             if (d >= reach) continue
             val k = 1 - Noise.smoothstep(reach * 0.25, reach, d)
             profile[i] = (profile[i] + (h - profile[i]) * k).toFloat()
+        }
+    }
+
+    /** Takes the bank out of the road within [reach] metres of [s] (a crossroads is built level). */
+    fun unbank(s: Double, reach: Double = 45.0) {
+        if (bank.size == 1) return
+        for (i in bank.indices) {
+            val d = abs(i * STEP - s)
+            if (d < reach) bank[i] = (bank[i] * Noise.smoothstep(reach * 0.5, reach, d)).toFloat()
         }
     }
 
@@ -222,6 +241,46 @@ class Road(
                     ends[0]?.let { r.pin(0.0, it, 30.0) }
                     ends[1]?.let { r.pin(r.line.length, it, 30.0) }
                 }
+            }
+        }
+
+        /**
+         * Where one road crosses another (not at its ends: [connectAll] sees to those), the lesser
+         * road is graded to meet the greater one's height, so the crossroads is flush (their
+         * profiles are smoothed separately, and over windows of different length), and neither is
+         * banked through it.
+         */
+        fun levelCrossings(roads: List<Road>) {
+            if (roads.size < 2) return
+            val idx = SegmentIndex(roads.map { it.line }, DoubleArray(roads.size) { 3.0 }, 16.0)
+            val hits = Array(16) { SegmentIndex.Hit() }
+            // (road, s along it, other road, s along that, distance apart)
+            val found = ArrayList<DoubleArray>()
+            for ((i, r) in roads.withIndex()) {
+                if (r.spec.bridge || r.spec.tunnel) continue
+                val l = r.line
+                var s = 0.0
+                for (k in 0 until l.size) {
+                    if (k > 0) s += hypot(l.xs[k] - l.xs[k - 1], l.ys[k] - l.ys[k - 1])
+                    if (s < 15 || s > l.length - 15) continue
+                    val cnt = idx.nearestPerLine(l.xs[k], l.ys[k], 3.0, hits)
+                    for (q in 0 until cnt) {
+                        val j = hits[q].line
+                        if (j <= i) continue
+                        val o = roads[j]
+                        if (o.spec.bridge || o.spec.tunnel || hits[q].along < 15 || hits[q].along > o.line.length - 15) continue
+                        val prev = found.lastOrNull { it[0] == i.toDouble() && it[2] == j.toDouble() && abs(it[1] - s) < 30 }
+                        if (prev == null) found += doubleArrayOf(i.toDouble(), s, j.toDouble(), hits[q].along, hits[q].dist)
+                        else if (hits[q].dist < prev[4]) { prev[1] = s; prev[3] = hits[q].along; prev[4] = hits[q].dist }
+                    }
+                }
+            }
+            for (c in found) {
+                val a = roads[c[0].toInt()]; val b = roads[c[2].toInt()]
+                // The greater road keeps its line: by class, then length.
+                val aWins = a.spec.kind.ordinal < b.spec.kind.ordinal || (a.spec.kind == b.spec.kind && a.line.length >= b.line.length)
+                a.unbank(c[1]); b.unbank(c[3])
+                if (aWins) b.pin(c[3], a.heightAt(c[1]), 40.0) else a.pin(c[1], b.heightAt(c[3]), 40.0)
             }
         }
 

@@ -50,7 +50,7 @@ class GeneratorScreen(private val game: NwadvGame) : ScreenAdapter() {
                 if (w.tags["highway"] != "track") continue
                 val spec = RoadClassifier.classify(w.tags) ?: continue
                 val line = Polyline(w.xs, w.ys)
-                for (h in HeroSections.place(spec, line.length, Road.seedFor(w.id))) {
+                for (h in HeroSections.place(spec, line.length, Road.seedFor(w.id), RouteGenerator.crossroads(w.tags))) {
                     count++
                     val n = 12
                     val pts = DoubleArray((n + 1) * 2)

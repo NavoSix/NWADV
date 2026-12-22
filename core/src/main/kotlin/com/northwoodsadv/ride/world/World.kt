@@ -58,20 +58,28 @@ class WorldBuilder {
         progress.update("Building roads", 0.5f)
         val roads = ArrayList<Road>()
         val pieces = ArrayList<Triple<Long, RoadSpec, Polyline>>()
+        // Where the route crosses each piece (metres along it).
+        val crossroads = ArrayList<List<Double>>()
         for (w in osm.ways) {
             val spec = RoadClassifier.classify(w.tags) ?: continue
             val xs = DoubleArray(w.points.size) { proj.east(w.points[it].lon) }
             val ys = DoubleArray(w.points.size) { proj.north(w.points[it].lat) }
-            for (line in Road.splitLong(xs, ys)) if (line.length > 1.0) pieces += Triple(w.id, spec, line)
+            val at = RouteGenerator.crossroads(w.tags)
+            var offset = 0.0
+            for (line in Road.splitLong(xs, ys)) {
+                if (line.length > 1.0) { pieces += Triple(w.id, spec, line); crossroads += at.map { it - offset }.filter { it >= 0 && it <= line.length } }
+                offset += line.length
+            }
         }
         val carryOn = continuations(pieces.map { it.third })
         // Each road samples the land along its whole length, which is most of the work of a long
         // route (the land is made as the roads first ask for it), so they're built side by side.
         roads += pieces.indices.toList().parallelStream().map { k ->
             val pc = pieces[k]
-            Road(pc.first, pc.second, pc.third, elevation, carryOn[k].first, carryOn[k].second)
+            Road(pc.first, pc.second, pc.third, elevation, carryOn[k].first, carryOn[k].second, crossroads[k])
         }.collect(java.util.stream.Collectors.toList())
         Road.connectAll(roads)
+        Road.levelCrossings(roads)
 
         // --- water and land cover ---------------------------------------------------------------
         progress.update("Brooks and ponds", 0.75f)

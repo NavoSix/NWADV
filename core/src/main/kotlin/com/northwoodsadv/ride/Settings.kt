@@ -73,6 +73,9 @@ class Settings : com.northwoodsadv.ride.progress.ProgressStore {
     var groupRiders = prefs.getInteger("groupRiders", 0).coerceIn(0, com.northwoodsadv.ride.group.GroupRide.MAX_RIDERS)
     /** The player's place in the group at the start: 0 leads, [groupRiders] is the sweep at the back. */
     var groupSlot = prefs.getInteger("groupSlot", 0)
+    /** How briskly the group rides. */
+    var groupPace = runCatching { com.northwoodsadv.ride.physics.RidingStyle.valueOf(prefs.getString("groupPace", "LEISURELY")) }
+        .getOrDefault(com.northwoodsadv.ride.physics.RidingStyle.LEISURELY)
     var camera = runCatching { CameraMode.valueOf(prefs.getString("camera", CameraMode.CHASE.name)) }.getOrDefault(CameraMode.CHASE)
     val assists = Assists(
         steerMode = runCatching { SteerMode.valueOf(prefs.getString("steerMode", SteerMode.LEAN.name)) }.getOrDefault(SteerMode.LEAN),
@@ -95,6 +98,7 @@ class Settings : com.northwoodsadv.ride.progress.ProgressStore {
         prefs.putBoolean("headlights", headlights)
         prefs.putInteger("groupRiders", groupRiders)
         prefs.putInteger("groupSlot", groupSlot)
+        prefs.putString("groupPace", groupPace.name)
         prefs.putString("bike", bikeId)
         prefs.putString("steerMode", assists.steerMode.name)
         prefs.putBoolean("absFront", assists.absFront)

@@ -96,10 +96,14 @@ class RideSetupScreen(
                     s.groupSlot = s.groupSlot.coerceAtMost(s.groupRiders)
                 }
                 if (n > 0) toggle("Your place", placeName(s.groupSlot.coerceAtMost(n), n)) { s.groupSlot = (s.groupSlot.coerceAtMost(n) + 1) % (n + 1) }
+                if (n > 0) toggle("Their pace", s.groupPace.label) {
+                    val all = GROUP_PACES
+                    s.groupPace = all[(all.indexOf(s.groupPace) + 1) % all.size]
+                }
                 val note = if (n == 0) "Add riders from the club to ride as a group."
-                    else "Riders keep about two seconds apart on tarmac, more on dirt, and take hero sections one at a time. " +
-                        "Those in front wait for the rest. Pass someone and you take their place; change places from the pause menu."
-                ui.text(note, x0, y - u * 1.6f - sh - u * 1.5f, Color.LIGHT_GRAY, Align.left, ui.font, w, true)
+                    else PACE_NOTES[s.groupPace] + " They keep about two seconds apart on tarmac, more on dirt, and take hero sections one at a time; " +
+                        "those in front wait for the rest. Pass someone and you take their place; change places from the pause menu."
+                ui.text(note, x0, if (n > 0) sy - u * 1.5f else y - u * 1.6f - sh - u * 1.5f, Color.LIGHT_GRAY, Align.left, ui.font, w, true)
             }
         }
 
@@ -117,6 +121,13 @@ class RideSetupScreen(
             slot == riders -> "Sweep (at the back)"
             else -> "${slot + 1}${if (slot + 1 == 2) "nd" else if (slot + 1 == 3) "rd" else "th"} in line"
         }
+        val GROUP_PACES = listOf(com.northwoodsadv.ride.physics.RidingStyle.LEISURELY, com.northwoodsadv.ride.physics.RidingStyle.SPIRITED, com.northwoodsadv.ride.physics.RidingStyle.QUICK)
+        private val PACE_NOTES = mapOf(
+            com.northwoodsadv.ride.physics.RidingStyle.LEISURELY to "Leisurely: at the speed limits, easy in the corners, picking their way through the Class VI.",
+            com.northwoodsadv.ride.physics.RidingStyle.SPIRITED to "Spirited: quicker on the straights and the long sweepers, and a good clip on the Class VI.",
+            com.northwoodsadv.ride.physics.RidingStyle.QUICK to "Quick: well over the limits, and the Class VI as fast as it goes; a fall now and then.",
+            com.northwoodsadv.ride.physics.RidingStyle.STEADY to "",
+        )
         private val ORANGE = Color(0.95f, 0.6f, 0.2f, 1f)
         /** Start-of-ride times: hour of day, or -1 for the real clock. */
         val START_TIMES = listOf(9.0 to "Morning", 13.0 to "Afternoon", 17.75 to "Golden hour", 21.5 to "Night", 5.5 to "Dawn", -1.0 to "Real clock")

@@ -27,6 +27,9 @@ class Autopilot(private val route: Polyline, private val ground: Ground) {
     private val gs = GroundSample()
     var targetSpeed = 0.0; private set
     private var throttleTrim = 0.0
+    /** How it rides: speeds for each kind of road, and how much grip it uses in corners and braking. */
+    var style = RidingStyle.STEADY
+
     /** Group riding: never faster than this (m/s); 0 means stop and wait. */
     var speedCap = Double.MAX_VALUE
     /** Group riding: scales its own idea of a safe speed (a follower closing a gap rides a little quicker). */
@@ -69,20 +72,25 @@ class Autopilot(private val route: Polyline, private val ground: Ground) {
             ground.sample(tmp[0], tmp[1], gs, false)
             val road = if (gs.road >= 0) ground.roads[gs.road] else null
             val mu = gs.surface.mu
+            val st = style
             val kindMax = when (road?.spec?.kind) {
-                RoadKind.HIGHWAY -> 27.0; RoadKind.MAJOR -> 23.0; RoadKind.MINOR -> 19.0; RoadKind.SERVICE -> 8.0
-                RoadKind.GRAVEL -> 15.0; RoadKind.CLASS_VI -> 3.5 + 4.0 * (1 - road.spec.roughness); RoadKind.TRAIL -> 4.0
-                null -> 6.0
+                RoadKind.HIGHWAY -> st.highway; RoadKind.MAJOR -> st.major; RoadKind.MINOR -> st.minor; RoadKind.SERVICE -> st.service
+                RoadKind.GRAVEL -> st.gravel; RoadKind.CLASS_VI -> st.classVI + st.classVISmooth * (1 - road.spec.roughness); RoadKind.TRAIL -> st.trail
+                null -> st.offRoad
             }
             // Picks its way through hero sections at a crawl.
-            val hero = if (road != null && road.heroAt(gs.along) != null) 2.8 else 99.0
+            val hero = if (road != null && road.heroAt(gs.along) != null) st.hero else 99.0
             val k = curvatureAt(s)
-            val corner = if (k > 1e-4) sqrt(0.3 * mu * Motorcycle.G / k) else 99.0
+            val corner = if (k > 1e-4) sqrt(st.cornerGrip * mu * Motorcycle.G / k) else 99.0
             val limit = minOf(kindMax, corner, hero)
-            val brake = 0.25 * mu * Motorcycle.G
+            val brake = st.brakeGrip * mu * Motorcycle.G
             v = min(v, sqrt(limit * limit + 2 * brake * d))
             d += 10
         }
+        // Reads the ground ahead on the rough stuff: a sharp ledge or water bar means slowing for it.
+        bumpTimer -= 1
+        if (bumpTimer <= 0) { bumpTimer = 6; bumpLimit = bumpSpeed(u) }
+        v = min(v, bumpLimit)
         targetSpeed = min(max(v * pace, 2.5), speedCap.coerceAtLeast(0.0))
         if (targetSpeed < 0.6 && u < 1.2) {
             // Waiting for the group: stopped on the brakes, feet down.
@@ -99,10 +107,40 @@ class Autopilot(private val route: Polyline, private val ground: Ground) {
         input.throttle = (0.2 + throttleTrim + err * 0.25).coerceIn(0.0, 1.0)
         // Rolls off when the front goes light at speed: a floating front wheel can't steer.
         if (u > 8 && bike.fzF < LIGHT_FRONT) input.throttle *= 0.4
+        // In the air: off the gas, or the spinning rear wheel lifts the nose.
+        if (bike.airborne) input.throttle *= 0.15
         input.frontBrake = if (err < -1.5) ((-err - 1.5) * 0.12).coerceIn(0.0, 0.7) else 0.0
         input.rearBrake = input.frontBrake * 0.5
         val rough = ground.roads.getOrNull(bike.sampleF.road)?.spec?.isClassVI == true || !bike.sampleF.onRoad
         input.standing = rough
+    }
+
+    private var bumpTimer = 0
+    private var bumpLimit = 99.0
+    private val hs = DoubleArray(64)
+
+    /**
+     * Speed (m/s) to take the sharpest kick in the ground over the next stretch at: the biggest
+     * rise or drop over a metre, less the grade, sets it (a 40 cm water bar at about a walking-plus
+     * 3.5 m/s, a 13 cm ledge at 6), with room to brake for it. Paved roads are left alone.
+     */
+    private fun bumpSpeed(u: Double): Double {
+        ground.sample(tmp.also { route.pointAt(along, it) }[0], tmp[1], gs, false)
+        val kind = ground.roads.getOrNull(gs.road)?.spec?.kind
+        if (kind == RoadKind.HIGHWAY || kind == RoadKind.MAJOR || kind == RoadKind.MINOR) return 99.0
+        val step = 0.5
+        val n = hs.size
+        for (i in 0 until n) { route.pointAt(along + 2 + i * step, tmp); hs[i] = ground.height(tmp[0], tmp[1]) }
+        var limit = 99.0
+        for (i in 4 until n - 2) {
+            val grade = (hs[i] - hs[i - 4]) / 4 // per sample, from the 2 m before
+            val kick = abs(hs[i + 2] - hs[i] - 2 * grade) - 0.03
+            if (kick <= 0) continue
+            val vk = style.bumps * 2.2 / sqrt(kick)
+            val dist = 2 + i * step
+            limit = min(limit, sqrt(vk * vk + 2 * 0.25 * Motorcycle.G * max(0.0, dist - 3)))
+        }
+        return limit
     }
 
     private val pa = DoubleArray(3); private val pb = DoubleArray(3); private val pc = DoubleArray(3)
@@ -124,4 +162,27 @@ class Autopilot(private val route: Polyline, private val ground: Ground) {
         /** Front wheel load (N) below which the front is all but off the ground. */
         const val LIGHT_FRONT = 350.0
     }
+}
+
+/**
+ * How briskly the autopilot rides: top speeds (m/s) by kind of road (Class VI from [classVI] on
+ * the roughest up to [classVI] + [classVISmooth] on the smoothest), its crawl through hero
+ * sections, and the share of the tyres' grip it uses to corner and to brake.
+ */
+enum class RidingStyle(
+    val label: String,
+    val highway: Double, val major: Double, val minor: Double, val service: Double, val gravel: Double,
+    val classVI: Double, val classVISmooth: Double, val trail: Double, val offRoad: Double, val hero: Double,
+    val cornerGrip: Double, val brakeGrip: Double,
+    /** How hard it hits ledges and water bars (multiplies the speed it takes them at). */
+    val bumps: Double,
+) {
+    /** The autopilot's own pace (the demo ride and tests). */
+    STEADY("Steady", 27.0, 23.0, 19.0, 8.0, 15.0, 3.5, 4.0, 4.0, 6.0, 2.8, 0.3, 0.25, 1.0),
+    /** At the speed limits (55, 45, 40 mph), easy in the corners, picking a way through the rough. */
+    LEISURELY("Leisurely", 24.6, 20.1, 17.9, 7.0, 12.5, 3.0, 3.0, 3.5, 5.0, 2.4, 0.24, 0.22, 0.85),
+    /** Quicker on the straights and the long sweepers, and a good clip on Class VI. */
+    SPIRITED("Spirited", 29.0, 26.0, 22.4, 9.0, 17.5, 4.5, 5.0, 5.0, 7.0, 3.2, 0.3, 0.3, 1.0),
+    /** Well over the limits, and the Class VI as fast as it goes without falling. */
+    QUICK("Quick", 32.5, 29.0, 25.0, 10.0, 19.5, 5.5, 6.5, 6.0, 8.0, 3.6, 0.36, 0.32, 1.12),
 }

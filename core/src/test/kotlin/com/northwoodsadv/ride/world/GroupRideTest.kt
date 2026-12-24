@@ -21,6 +21,11 @@ class GroupRideTest {
         val routeName = System.getenv("NWADV_GROUP_TEST") ?: return
         GdxNativesLoader.load()
         val world = WorldBuilder().build(TestRoutes.params(routeName)) { _, _ -> }
+        System.getenv("NWADV_PROFILE")?.split(",")?.map { it.toDouble() }?.let { (a, b) ->
+            val q = DoubleArray(3); var s = a
+            while (s < b) { world.route.pointAt(s, q); println("  prof %.2f h=%.3f".format(s, world.ground.height(q[0], q[1]))); s += 0.25 }
+            return
+        }
         val (n, slot) = (System.getenv("NWADV_GROUP") ?: "4:2").split(":").map { it.toInt() }
         val bike = Motorcycle(Bikes.byId(System.getenv("NWADV_BIKE")).spec, world.ground)
         bike.reset(world.spawnX, world.spawnY, world.spawnHeading)
@@ -28,12 +33,14 @@ class GroupRideTest {
         val tracker = RouteTracker(world.route)
         val assists = Assists(); val input = RiderInput()
         val models = (0 until n).map { (if (it % 2 == 0) Bikes.R1250GS else Bikes.HIMALAYAN_411) to null }
-        val group = GroupRide(world.route, world.ground, models, slot, 0.0)
+        val style = com.northwoodsadv.ride.physics.RidingStyle.valueOf(System.getenv("NWADV_PACE") ?: "LEISURELY")
+        auto.style = style
+        val group = GroupRide(world.route, world.ground, models, slot, 0.0, style = style)
         val dt = 1 / 60.0
         var t = 0.0
         group.log = { println("  [%.0f s, player at %.0f] %s".format(t, tracker.along, it)) }
         val maxT = (System.getenv("NWADV_RIDE_SECONDS") ?: "900").toDouble()
-        var crashTimer = 0.0; var playerCrashes = 0
+        var crashTimer = 0.0; var playerCrashes = 0; var stuck = 0.0; var playerStuck = 0
         val minGap = DoubleArray(n) { Double.MAX_VALUE }; val maxGap = DoubleArray(n)
         val sumGap = DoubleArray(n); val cnt = IntArray(n)
         var nextLog = 0.0
@@ -53,6 +60,14 @@ class GroupRideTest {
                     group.playerRespawned(tracker.along - 12)
                 }
             }
+            // Stalled on a ledge with nobody holding it up (a person would walk it over): a hop on.
+            if (bike.crash == null && bike.speed < 0.4 && auto.speedCap > 2) stuck += dt else stuck = 0.0
+            if (stuck > 8) {
+                stuck = 0.0; playerStuck++
+                val p = DoubleArray(3); val q = DoubleArray(3)
+                world.route.pointAt(tracker.along + 6, p); world.route.pointAt(tracker.along + 10, q)
+                bike.reset(p[0], p[1], kotlin.math.atan2(q[1] - p[1], q[0] - p[0]))
+            }
             group.update(dt, bike, tracker.along)
             System.getenv("NWADV_DEBUG_ALONG")?.split(",")?.map { it.toDouble() }?.let { w ->
                 if ((t * 60).toInt() % 6 == 0) for (r in group.riders) if (r.along >= w[0] && r.along < w[1])
@@ -65,6 +80,10 @@ class GroupRideTest {
             }
             if (t >= nextLog) {
                 nextLog += 30
+                if (System.getenv("NWADV_GROUP_STATE") != null) {
+                    println("    player slot %d at %.1f cap %.2f".format(group.playerSlot, tracker.along, auto.speedCap.coerceAtMost(99.0)))
+                    for (r in group.riders) println("    slot %d at %.1f u=%.2f cap=%.2f tgt=%.2f %s".format(r.slot, r.along, r.bike.forwardSpeed, r.pilot.speedCap.coerceAtMost(99.0), r.pilot.targetSpeed, r.bike.crash ?: ""))
+                }
                 println("  t=%4.0f along=%6.0f %5.1f km/h  gaps=%s  speeds=%s".format(t, tracker.along, bike.forwardSpeed * 3.6,
                     g.joinToString(" ") { it?.let { "%.0f".format(it) } ?: "-" },
                     group.riders.joinToString(" ") { "%.0f".format(it.bike.forwardSpeed * 3.6) }))
@@ -73,6 +92,7 @@ class GroupRideTest {
         }
         println("rode %.0f m in %.0f s; player crashes %d".format(tracker.along, t, playerCrashes))
         for (i in 0 until n) println("  gap %d-%d: min %.1f  mean %.1f  max %.1f m".format(i, i + 1, minGap[i], sumGap[i] / cnt[i].coerceAtLeast(1), maxGap[i]))
+        println("average %.1f km/h, player stalled %d, contacts %d".format(tracker.along / t * 3.6, playerStuck, group.contacts))
         for (r in group.riders) println("  rider slot %d (%s): crashes %d, put back %d".format(r.slot, r.model.shortName, r.crashes, r.resets))
         assertTrue(group.riders.all { it.joined }, "everyone rolled out")
     }

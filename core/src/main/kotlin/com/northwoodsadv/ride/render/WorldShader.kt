@@ -83,15 +83,27 @@ uniform float u_headPow;
 varying vec3 v_pos;
 varying vec3 v_normal;
 varying vec4 v_color;
-vec3 headLight(vec3 n) {
-    if (u_headPow <= 0.0) return vec3(0.0);
-    vec3 l = u_headPos - v_pos;
+// The other riders' lights in a group: up to four more spots (power in u_othCol's alpha, 0 = off).
+uniform vec3 u_othPos[4];
+uniform vec3 u_othDir[4];
+uniform vec4 u_othCol[4];
+uniform vec2 u_othCone[4];
+vec3 spot(vec3 pos, vec3 dir, vec2 cone, vec3 col, float pw, vec3 n) {
+    vec3 l = pos - v_pos;
     float d = length(l);
     l /= max(d, 0.001);
-    float c = dot(-l, u_headDir);
-    float spot = smoothstep(u_headCone.y, u_headCone.x, c) + 0.12 * smoothstep(u_headCone.y - 0.25, u_headCone.y, c);
+    float c = dot(-l, dir);
+    float s = smoothstep(cone.y, cone.x, c) + 0.12 * smoothstep(cone.y - 0.25, cone.y, c);
     float fall = 1.0 / (1.0 + d * d / 700.0) * (1.0 - smoothstep(80.0, 150.0, d));
-    return u_headCol * (u_headPow * spot * fall * (0.35 + 0.65 * max(dot(n, l), 0.0)));
+    return col * (pw * s * fall * (0.35 + 0.65 * max(dot(n, l), 0.0)));
+}
+vec3 headLight(vec3 n) {
+    vec3 sum = vec3(0.0);
+    if (u_headPow > 0.0) sum += spot(u_headPos, u_headDir, u_headCone, u_headCol, u_headPow, n);
+    for (int i = 0; i < 4; i++) {
+        if (u_othCol[i].a > 0.0) sum += spot(u_othPos[i], u_othDir[i], u_othCone[i], u_othCol[i].rgb, u_othCol[i].a, n);
+    }
+    return sum;
 }
 float wave(vec2 p) {
     return vnoise(p * 1.3 + vec2(u_time * 0.55, u_time * 0.32)) + 0.5 * vnoise(p * 3.1 - vec2(u_time * 0.8, -u_time * 0.45));

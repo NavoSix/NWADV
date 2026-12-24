@@ -5,6 +5,7 @@ import com.northwoodsadv.ride.geo.Polyline
 import com.northwoodsadv.ride.osm.RoadKind
 import com.northwoodsadv.ride.physics.Assists
 import com.northwoodsadv.ride.physics.Autopilot
+import com.northwoodsadv.ride.physics.BikeContact
 import com.northwoodsadv.ride.physics.Motorcycle
 import com.northwoodsadv.ride.physics.RiderInput
 import com.northwoodsadv.ride.world.Ground
@@ -29,6 +30,8 @@ class GroupRide(
     playerSlot: Int,
     playerAlong: Double,
     seed: Long = 1,
+    /** How briskly the group rides. */
+    val style: com.northwoodsadv.ride.physics.RidingStyle = com.northwoodsadv.ride.physics.RidingStyle.LEISURELY,
 ) {
     class Rider(slot: Int, val model: BikeModel, val paint: String?, ground: Ground, route: Polyline) {
         /** Place in the line, 0 at the front; changes when someone is passed (a faller, mostly). */
@@ -69,7 +72,7 @@ class GroupRide(
         require(models.size in 0..MAX_RIDERS)
         val rnd = java.util.Random(seed)
         riders = models.mapIndexed { i, (m, paint) ->
-            Rider(if (i < playerSlot) i else i + 1, m, paint, ground, route).apply { pace = 0.95 + 0.08 * rnd.nextDouble() }
+            Rider(if (i < playerSlot) i else i + 1, m, paint, ground, route).apply { pace = 0.95 + 0.08 * rnd.nextDouble(); pilot.style = style }
         }
         placeAround(playerAlong)
     }
@@ -125,6 +128,7 @@ class GroupRide(
 
     fun update(dt: Double, player: Motorcycle, playerAlong: Double) {
         this.playerAlong = playerAlong
+        this.player = player
         playerSpeed = player.forwardSpeed
         reorder()
         // Pressure passes up the line: someone close behind, or close behind someone who is
@@ -154,7 +158,16 @@ class GroupRide(
             if (r.stuckTimer > 8) { log?.invoke("slot ${r.slot} stuck at %.0f".format(r.along)); putOnRoute(r, r.along + 6) }
             catchUp(r)
         }
+        // Bikes that touch push each other about, or go down together.
+        for ((i, a) in riders.withIndex()) {
+            if (!a.joined) continue
+            if (BikeContact.resolve(player, a.bike)) contacts++
+            for (k in i + 1 until riders.size) if (riders[k].joined && BikeContact.resolve(a.bike, riders[k].bike)) contacts++
+        }
     }
+
+    /** Times bikes have touched (development). */
+    var contacts = 0; private set
 
     /** Where the rider in front of the player is along the route, and their speed (null when leading). */
     fun aheadOfPlayer(): Pair<Double, Double>? = slotState(playerSlot - 1)
@@ -188,13 +201,15 @@ class GroupRide(
         var cap = Double.MAX_VALUE
         var pace = r.pace
         var mustStop = false
+        // In a hero section or just out of one: keep going (slowly) rather than stop on it or block its exit.
+        val heroNear = inHero(r.along) || (1..5).any { inHero(r.along - it * 10.0) }
         // Follow the rider in front at a gap that suits the speed and the going there.
         slotState(r.slot - 1)?.let { (aAlong, aSpeed) ->
             val gap = aAlong - r.along
             val want = max(gapFor(r.along, u), gapFor(aAlong, u))
             val e = gap - want
             cap = min(cap, max(0.0, max(aSpeed, 0.0) + FOLLOW_GAIN * e))
-            if (gap < 0.5 * want) mustStop = true
+            if (gap < (if (heroNear) 0.3 else 0.5) * want) mustStop = true
             // A hero section just ahead with someone still in it: wait at the bottom, one at a time.
             if (!inHero(r.along)) {
                 val entry = heroAhead(r.along)
@@ -213,7 +228,7 @@ class GroupRide(
             val slack = 0.35 * want + 6
             val e = gap - want
             if (e > 0) cap = min(cap, max(0.0, max(bSpeed, 0.0) * 1.1 + 0.4 * (slack - e)))
-            if (e > 3 * slack) mustStop = true
+            if (e > 3 * slack && !heroNear) mustStop = true
         } ?: run {
             // The back marker not on the road yet (still to roll out at the start): wait for them.
             if (riders.any { !it.joined && it.slot > r.slot }) {
@@ -224,8 +239,8 @@ class GroupRide(
         // The end of the route: everyone pulls up in a line short of it.
         val stopAt = route.length - END_ROOM - r.slot * START_GAP
         val left = stopAt - r.along
-        if (left < 80) { cap = min(cap, kotlin.math.sqrt(2 * 1.5 * max(0.0, left))); if (left < 2) mustStop = true }
-        if (rough && !mustStop) cap = max(cap, CRAWL)
+        if (left < u * u / 3.0 + 40) { cap = min(cap, kotlin.math.sqrt(2 * 1.5 * max(0.0, left))); if (left < 2) mustStop = true }
+        if ((rough || heroNear) && !mustStop) cap = max(cap, CRAWL)
         // Once stopped, wait until there's room to get properly going rather than inching along.
         if (r.waiting && cap < RESTART) cap = 0.0
         r.waiting = cap < 0.6 && u < 1.0
@@ -293,7 +308,24 @@ class GroupRide(
         }
     }
 
-    private fun putOnRoute(r: Rider, s: Double) {
+    private var player: Motorcycle? = null
+
+    /** Somewhere along the route at about [s] that's clear of the other bikes (stepping back if not). */
+    private fun clearSpot(r: Rider, s: Double): Double {
+        var at = s
+        repeat(12) {
+            route.pointAt(at, p)
+            val busy = riders.any { it !== r && it.joined && near(it.bike, p) } || player?.let { near(it, p) } == true
+            if (!busy || at <= 0) return at
+            at = (at - 4).coerceAtLeast(0.0)
+        }
+        return at
+    }
+
+    private fun near(m: Motorcycle, q: DoubleArray) = (m.x - q[0]) * (m.x - q[0]) + (m.y - q[1]) * (m.y - q[1]) < 3.5 * 3.5
+
+    private fun putOnRoute(r: Rider, s0: Double) {
+        val s = clearSpot(r, s0)
         route.pointAt(s, p)
         val x = p[0]; val y = p[1]
         val q = route.pointAt(s + 4, DoubleArray(3))

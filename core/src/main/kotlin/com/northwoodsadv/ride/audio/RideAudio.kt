@@ -63,10 +63,25 @@ class RideAudio : Disposable {
     @Volatile var slip = 0f
     @Volatile var surface = SurfaceSound.PAVED
     @Volatile var engine = EngineSound.TWIN_270
-        set(v) { field = v; grains = v.grainAsset?.let(::loadGrains) }
+        set(v) { field = v; grains = bank(v) }
     @Volatile private var grains: GrainBank? = null
     @Volatile var volume = 0.8f
     @Volatile var muted = false
+
+    /** Another bike heard from the saddle: its engine and tyres, at [gain] for how far off it is (0 = silent). */
+    class Voice {
+        @Volatile var rpm = 1300f
+        @Volatile var throttle = 0f
+        @Volatile var speed = 0f
+        @Volatile var surface = SurfaceSound.PAVED
+        @Volatile var engine = EngineSound.TWIN_270
+        @Volatile var gain = 0f
+    }
+
+    /** The rest of the group (set before the first frame; fixed after). */
+    @Volatile var voices: List<Voice> = emptyList()
+    private val banks = java.util.concurrent.ConcurrentHashMap<EngineSound, java.util.Optional<GrainBank>>()
+    private fun bank(e: EngineSound): GrainBank? = banks.getOrPut(e) { java.util.Optional.ofNullable(e.grainAsset?.let(::loadGrains)) }.orElse(null)
 
     private val rate = 22050
     private var device: AudioDevice? = null
@@ -80,12 +95,24 @@ class RideAudio : Disposable {
 
     private fun loop() {
         val buf = FloatArray(512)
+        val other = FloatArray(512)
         val synth = RideSynth(rate)
         val dev = device ?: return
+        val theirs = HashMap<Voice, RideSynth>()
         while (running) {
             synth.rpm = rpm.toDouble(); synth.throttle = throttle.toDouble(); synth.speed = speed.toDouble()
             synth.slip = slip.toDouble(); synth.surface = surface; synth.engine = engine; synth.grains = grains; synth.volume = if (muted) 0.0 else volume.toDouble()
             synth.fill(buf)
+            for (v in voices) {
+                val g = v.gain
+                if (g < 0.01f || muted) continue
+                val sy = theirs.getOrPut(v) { RideSynth(rate).apply { wind = false } }
+                sy.rpm = v.rpm.toDouble(); sy.throttle = v.throttle.toDouble(); sy.speed = v.speed.toDouble(); sy.slip = 0.0
+                sy.surface = v.surface; sy.engine = v.engine; sy.grains = bank(v.engine); sy.volume = (volume * g).toDouble()
+                sy.fill(other)
+                for (i in buf.indices) buf[i] += other[i]
+            }
+            if (voices.isNotEmpty()) for (i in buf.indices) buf[i] = kotlin.math.tanh(buf[i].toDouble()).toFloat()
             try { dev.writeSamples(buf, 0, buf.size) } catch (e: Throwable) { break }
         }
     }
@@ -133,6 +160,8 @@ class RideSynth(private val rate: Int) {
     var rpm = 1300.0; var throttle = 0.0; var speed = 0.0; var slip = 0.0; var volume = 0.8
     var surface = SurfaceSound.PAVED
     var engine = EngineSound.TWIN_270
+    /** The rider's own wind noise (off for other bikes heard from the saddle). */
+    var wind = true
     /** Recorded firing cycles; null plays the synthesised engine. */
     var grains: GrainBank? = null
     private val rnd = Random(7)
@@ -305,7 +334,7 @@ class RideSynth(private val rate: Int) {
                 // Wind.
                 val n = rnd.nextDouble() * 2 - 1
                 windLp += (n - windLp) * (0.05 + min(v, 40.0) * 0.004)
-                s += windLp * min(1.0, v * v / 1600.0) * 0.25
+                if (wind) s += windLp * min(1.0, v * v / 1600.0) * 0.25
                 // Tyre roll: low rumble whose colour depends on the surface.
                 roll1 += (n - roll1) * gRollCut
                 roll2 += (roll1 - roll2) * gRollCut

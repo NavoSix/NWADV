@@ -31,6 +31,7 @@ enum class CrashReason(val message: String) {
     BOULDER("Hit a boulder."),
     CASED("Cased the landing."),
     DROWNED("Drowned the bike. Too deep."),
+    COLLIDED("Collided with another rider."),
 }
 
 /**
@@ -803,7 +804,18 @@ class Motorcycle(val spec: BikeSpec, private val ground: Ground) {
         }
     }
 
-    /** Heading of the velocity vector (for the GPS course-over-ground display). */
+    /** Pushed by contact with another bike: moved by ([dx], [dy]) and its velocity changed by ([dvx], [dvy]). */
+    fun knock(dx: Double, dy: Double, dvx: Double, dvy: Double) {
+        x += dx; y += dy; vx += dvx; vy += dvy
+        // Rolling at the new speed: keep the wheels turning with it so the tyres don't fight it.
+        val u = forwardSpeed
+        omegaF = u / spec.frontRadius; omegaR = u / spec.rearRadius
+    }
+
+    /** Down: knocked off by another rider. */
+    fun fall(reason: CrashReason) { if (crash == null) crash = reason }
+
+        /** Heading of the velocity vector (for the GPS course-over-ground display). */
     val course get() = atan2(vy, vx)
 
     companion object {

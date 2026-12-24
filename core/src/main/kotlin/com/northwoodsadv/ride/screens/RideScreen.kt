@@ -26,6 +26,7 @@ import com.northwoodsadv.ride.route.RouteTracker
 import com.northwoodsadv.ride.ui.Ui
 import com.northwoodsadv.ride.world.Canopy
 import com.northwoodsadv.ride.world.Landmark
+import com.northwoodsadv.ride.world.Noise
 import com.northwoodsadv.ride.world.World
 import kotlin.math.abs
 import kotlin.math.floor
@@ -108,6 +109,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
     /** Riding as a group: the club's computer riders, and a renderer for each of their bikes. */
     private var group: com.northwoodsadv.ride.group.GroupRide? = null
     private val groupLooks = ArrayList<BikeRenderer>()
+    private val groupVoices = ArrayList<com.northwoodsadv.ride.audio.RideAudio.Voice>()
 
     init {
         bike.reset(world.spawnX, world.spawnY, world.spawnHeading)
@@ -178,6 +180,16 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         audio.slip = maxOf(bike.slipF, bike.slipR).toFloat()
         audio.surface = com.northwoodsadv.ride.audio.SurfaceSound.of(bike.surfaceF, bike.airborne)
         audio.muted = paused
+        group?.let { g ->
+            for ((i, r) in g.riders.withIndex()) {
+                val v = groupVoices[i]
+                val d = kotlin.math.hypot(r.bike.x - bike.x, r.bike.y - bike.y)
+                // Loud alongside, a drone at a hundred metres, gone past a few hundred.
+                v.gain = if (!r.joined || r.bike.crash != null) 0f else (6.0 / maxOf(d, 6.0) * (1 - Noise.smoothstep(250.0, 400.0, d))).toFloat() * 0.8f
+                v.rpm = r.bike.rpm.toFloat(); v.throttle = r.input.throttle.toFloat(); v.speed = r.bike.speed.toFloat()
+                v.surface = com.northwoodsadv.ride.audio.SurfaceSound.of(r.bike.surfaceF, r.bike.airborne)
+            }
+        }
 
         // --- 3D -----------------------------------------------------------------------------
         rebase(false)
@@ -389,15 +401,53 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
             val paints = m.paints
             m to if (paints.isEmpty()) null else paints[(k + rnd.nextInt(paints.size)) % paints.size].id
         }
-        val g = com.northwoodsadv.ride.group.GroupRide(world.route, world.ground, models, settings.groupSlot.coerceIn(0, n), tracker.along, rnd.nextLong())
+        val g = com.northwoodsadv.ride.group.GroupRide(world.route, world.ground, models, settings.groupSlot.coerceIn(0, n), tracker.along, rnd.nextLong(), settings.groupPace)
         for ((m, paint) in models) groupLooks += BikeRenderer(m.spec, m.look(com.northwoodsadv.ride.render.Detail.RIDE, paint))
+        groupVoices.clear()
+        for ((m, _) in models) groupVoices += com.northwoodsadv.ride.audio.RideAudio.Voice().apply { engine = m.sound }
+        audio.voices = groupVoices.toList()
+        autopilot.style = settings.groupPace // the demo ride keeps the group's pace
         group = g
     }
 
     private fun toggleLights() { settings.headlights = !settings.headlights; settings.save() }
 
     /** The bike's beam, from its lamps along the bike's heading, dipped a little. */
+    private val othPos = FloatArray(12); private val othDir = FloatArray(12); private val othCol = FloatArray(16); private val othCone = FloatArray(8)
+    private val othM = Matrix4()
+
+    /** The group's lights: on whenever it's getting dark, nearest riders first (the shader takes four). */
+    private fun setGroupLights() {
+        othCol.fill(0f)
+        val g = group
+        if (g != null && day.darkness > 0.05f) {
+            var k = 0
+            for ((i, r) in g.riders.withIndex().sortedBy { (_, r) -> (r.bike.x - bike.x).let { it * it } + (r.bike.y - bike.y).let { it * it } }) {
+                if (k == 4) break
+                if (!r.joined || r.bike.crash != null) continue
+                val look = groupLooks[i]
+                val hl = look.look.headlight
+                look.chassisTransform(r.bike, originE, originN, baseH, othM)
+                headPos.set(hl.x, hl.y, 0f).mul(othM)
+                headDir.set(1f, -0.07f, 0f).rot(othM).nor()
+                othPos[k * 3] = headPos.x; othPos[k * 3 + 1] = headPos.y; othPos[k * 3 + 2] = headPos.z
+                othDir[k * 3] = headDir.x; othDir[k * 3 + 1] = headDir.y; othDir[k * 3 + 2] = headDir.z
+                val c = hl.color
+                othCol[k * 4] = ((c shr 16) and 255) / 255f; othCol[k * 4 + 1] = ((c shr 8) and 255) / 255f; othCol[k * 4 + 2] = (c and 255) / 255f
+                othCol[k * 4 + 3] = hl.power * day.darkness * 2.2f
+                val spread = Math.toRadians(hl.spreadDeg.toDouble())
+                othCone[k * 2] = kotlin.math.cos(spread * 0.45).toFloat(); othCone[k * 2 + 1] = kotlin.math.cos(spread).toFloat()
+                k++
+            }
+        }
+        shader.setUniform3fv("u_othPos", othPos, 0, 12)
+        shader.setUniform3fv("u_othDir", othDir, 0, 12)
+        shader.setUniform4fv("u_othCol", othCol, 0, 16)
+        shader.setUniform2fv("u_othCone", othCone, 0, 8)
+    }
+
     private fun setHeadlight() {
+        setGroupLights()
         val on = settings.headlights
         shader.setUniformf("u_headPow", if (on) headlight.power * day.darkness * 2.2f else 0f)
         if (!on) return

@@ -146,7 +146,7 @@ class GroupRide(
             val crash = r.bike.crash
             if (crash != null) {
                 r.crashTimer += dt
-                if (r.crashTimer > 2.6) { r.crashes++; log?.invoke("slot ${r.slot} crashed at %.0f: $crash".format(r.along)); putOnRoute(r, (r.along - 8).coerceAtLeast(0.0)) }
+                if (r.crashTimer > 2.6) { r.crashes++; log?.invoke("slot ${r.slot} crashed at %.0f: $crash".format(r.along)); putOnRoute(r, r.along + 5) }
                 continue
             }
             steer(r, dt)
@@ -161,13 +161,18 @@ class GroupRide(
         // Bikes that touch push each other about, or go down together.
         for ((i, a) in riders.withIndex()) {
             if (!a.joined) continue
-            if (BikeContact.resolve(player, a.bike)) contacts++
-            for (k in i + 1 until riders.size) if (riders[k].joined && BikeContact.resolve(a.bike, riders[k].bike)) contacts++
+            if (BikeContact.resolve(player, a.bike)) touched("player", a)
+            for (k in i + 1 until riders.size) if (riders[k].joined && BikeContact.resolve(a.bike, riders[k].bike)) touched("slot ${riders[k].slot}", a)
         }
     }
 
     /** Times bikes have touched (development). */
     var contacts = 0; private set
+
+    private fun touched(who: String, r: Rider) {
+        contacts++
+        if (contacts % 60 == 1) log?.invoke("$who touched slot ${r.slot} at %.0f (u %.1f, %s)".format(r.along, r.bike.forwardSpeed, r.bike.crash ?: "up"))
+    }
 
     /** Where the rider in front of the player is along the route, and their speed (null when leading). */
     fun aheadOfPlayer(): Pair<Double, Double>? = slotState(playerSlot - 1)
@@ -180,6 +185,7 @@ class GroupRide(
         val (a, v) = aheadOfPlayer() ?: return Double.MAX_VALUE
         val gap = a - along
         val want = gapFor(along, max(speed, 0.0))
+        if (gap < MIN_GAP) return 0.0
         if (gap < 0.5 * want) return if (speed < 1.5) 0.0 else max(0.0, v)
         val cap = max(0.0, max(v, 0.0) + FOLLOW_GAIN * (gap - 0.8 * want))
         return max(cap, CRAWL)
@@ -209,7 +215,7 @@ class GroupRide(
             val want = max(gapFor(r.along, u), gapFor(aAlong, u))
             val e = gap - want
             cap = min(cap, max(0.0, max(aSpeed, 0.0) + FOLLOW_GAIN * e))
-            if (gap < (if (heroNear) 0.3 else 0.5) * want) mustStop = true
+            if (gap < (if (heroNear) 0.3 else 0.5) * want || gap < MIN_GAP) mustStop = true
             // A hero section just ahead with someone still in it: wait at the bottom, one at a time.
             if (!inHero(r.along)) {
                 val entry = heroAhead(r.along)
@@ -356,7 +362,9 @@ class GroupRide(
         /** Walking pace kept up on rough ground rather than stopping on it (m/s). */
         const val CRAWL = 2.2
         /** A rider who has stopped sets off again once they may do this (m/s). */
-        const val RESTART = 2.5
+        const val RESTART = 2.0
+        /** Never closer than this (m) to the rider in front, whatever the ground. */
+        const val MIN_GAP = 7.0
         /** This far past the rider in front (m) and the two swap places in the line. */
         const val PASSED = 3.0
         /** A leader with the group close behind rides this much quicker than their own pace. */

@@ -109,7 +109,7 @@ class Autopilot(private val route: Polyline, private val ground: Ground) {
         if (u > 8 && bike.fzF < LIGHT_FRONT) input.throttle *= 0.4
         // In the air: off the gas, or the spinning rear wheel lifts the nose.
         if (bike.airborne) input.throttle *= 0.15
-        input.frontBrake = if (err < -1.5) ((-err - 1.5) * 0.12).coerceIn(0.0, 0.7) else 0.0
+        input.frontBrake = if (err < -1.2) ((-err - 1.2) * 0.17).coerceIn(0.0, 0.75) else 0.0
         input.rearBrake = input.frontBrake * 0.5
         val rough = ground.roads.getOrNull(bike.sampleF.road)?.spec?.isClassVI == true || !bike.sampleF.onRoad
         input.standing = rough
@@ -180,7 +180,7 @@ enum class RidingStyle(
     /** The autopilot's own pace (the demo ride and tests). */
     STEADY("Steady", 27.0, 23.0, 19.0, 8.0, 15.0, 3.5, 4.0, 4.0, 6.0, 2.8, 0.3, 0.25, 1.0),
     /** At the speed limits (55, 45, 40 mph), easy in the corners, picking a way through the rough. */
-    LEISURELY("Leisurely", 24.6, 20.1, 17.9, 7.0, 12.5, 3.0, 3.0, 3.5, 5.0, 2.4, 0.24, 0.22, 0.85),
+    LEISURELY("Leisurely", 24.6, 20.1, 17.9, 7.0, 12.5, 3.0, 3.0, 3.5, 5.0, 2.4, 0.24, 0.22, 0.75),
     /** Quicker on the straights and the long sweepers, and a good clip on Class VI. */
     SPIRITED("Spirited", 29.0, 26.0, 22.4, 9.0, 17.5, 4.5, 5.0, 5.0, 7.0, 3.2, 0.3, 0.3, 1.0),
     /** Well over the limits, and the Class VI as fast as it goes without falling. */

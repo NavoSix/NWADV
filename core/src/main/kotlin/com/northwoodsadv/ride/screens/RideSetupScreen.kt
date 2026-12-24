@@ -23,7 +23,7 @@ class RideSetupScreen(
     /** Where Back goes: the menu, or the generator the route came from. */
     private val back: () -> Unit = { game.toMenu() },
 ) : ScreenAdapter() {
-    private enum class Tab(val label: String) { ASSISTS("Riding assists"), CONDITIONS("Conditions") }
+    private enum class Tab(val label: String) { ASSISTS("Riding assists"), CONDITIONS("Conditions"), GROUP("Group ride") }
     private var tab = Tab.ASSISTS
 
     override fun render(delta: Float) {
@@ -89,6 +89,18 @@ class RideSetupScreen(
                     s.timeSpeed = TIME_SPEEDS[(i + 1) % TIME_SPEEDS.size].first
                 }
             }
+            Tab.GROUP -> {
+                val n = s.groupRiders
+                toggle("Riders with you", if (n == 0) "None: riding alone" else if (n == 1) "1 rider" else "$n riders") {
+                    s.groupRiders = (s.groupRiders + 1) % (com.northwoodsadv.ride.group.GroupRide.MAX_RIDERS + 1)
+                    s.groupSlot = s.groupSlot.coerceAtMost(s.groupRiders)
+                }
+                if (n > 0) toggle("Your place", placeName(s.groupSlot.coerceAtMost(n), n)) { s.groupSlot = (s.groupSlot.coerceAtMost(n) + 1) % (n + 1) }
+                val note = if (n == 0) "Add riders from the club to ride as a group."
+                    else "Riders keep about two seconds apart on tarmac, more on dirt, and take hero sections one at a time. " +
+                        "Those in front wait for the rest. Pass someone and you take their place; change places from the pause menu."
+                ui.text(note, x0, y - u * 1.6f - sh - u * 1.5f, Color.LIGHT_GRAY, Align.left, ui.font, w, true)
+            }
         }
 
         if (ui.button("Back", x0, u * 3, w * 0.25f, btnH)) { ui.endFrame(); back(); return }
@@ -99,6 +111,12 @@ class RideSetupScreen(
     }
 
     companion object {
+        /** "Leading", "2nd", ..., "Sweep (at the back)" for a place in a group of [riders] + 1. */
+        fun placeName(slot: Int, riders: Int): String = when {
+            slot == 0 -> "Leading"
+            slot == riders -> "Sweep (at the back)"
+            else -> "${slot + 1}${if (slot + 1 == 2) "nd" else if (slot + 1 == 3) "rd" else "th"} in line"
+        }
         private val ORANGE = Color(0.95f, 0.6f, 0.2f, 1f)
         /** Start-of-ride times: hour of day, or -1 for the real clock. */
         val START_TIMES = listOf(9.0 to "Morning", 13.0 to "Afternoon", 17.75 to "Golden hour", 21.5 to "Night", 5.5 to "Dawn", -1.0 to "Real clock")

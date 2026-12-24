@@ -105,6 +105,9 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
     private val lightSample = com.northwoodsadv.ride.world.GroundSample()
     private var bikeLight = 1f
     private var time = 0f
+    /** Riding as a group: the club's computer riders, and a renderer for each of their bikes. */
+    private var group: com.northwoodsadv.ride.group.GroupRide? = null
+    private val groupLooks = ArrayList<BikeRenderer>()
 
     init {
         bike.reset(world.spawnX, world.spawnY, world.spawnHeading)
@@ -123,6 +126,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         // ... turned by some degrees (to look at the roadside).
         System.getProperty("nwadv.startTurn")?.toDoubleOrNull()?.let { bike.reset(bike.x, bike.y, bike.yaw + Math.toRadians(it)) }
         rebase(true)
+        startGroup()
         banner = if (resumed) "${world.name}\nPicking up where you left off" else world.name; bannerTimer = 4.0
         // Development: screenshots without the route title and load notes.
         if (System.getProperty("nwadv.cleanHud") != null) { bannerTimer = 0.0; notesTimer = 0.0 }
@@ -152,9 +156,13 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         // --- simulate ---------------------------------------------------------------------
         controls.update(ui, dt)
         if (!paused) {
-            if (autoRide) autopilot.drive(bike, settings.assists, controls.input)
+            if (autoRide) {
+                autopilot.speedCap = group?.playerCap(tracker.along, bike.forwardSpeed) ?: Double.MAX_VALUE
+                autopilot.drive(bike, settings.assists, controls.input)
+            }
             bike.update(dt.toDouble(), controls.input, settings.assists)
             tracker.update(bike.x, bike.y, dt.toDouble())
+            group?.update(dt.toDouble(), bike, tracker.along)
             gps.recordCrumb(bike.x, bike.y)
             checkLandmarks(dt.toDouble())
             handleCrash(dt.toDouble())
@@ -177,6 +185,10 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         chase.update(dt, bike, world.ground, originE, originN, baseH, bikeM)
         chunks.update(chase.worldE, chase.worldN, 4500.0)
 
+        group?.let { g ->
+            gps.friends.clear()
+            for (r in g.riders) if (r.joined) gps.friends.add(r.bike.x.toFloat(), r.bike.y.toFloat())
+        }
         if (gpsOnBike) drawNavTexture(dt)
         if (!paused) day.update(dt.toDouble())
         val sky = day.skyTop; val haze = day.haze; val sun = day.lightDir
@@ -228,6 +240,14 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         Gdx.gl.glEnable(GL20.GL_CULL_FACE)
         shader.setUniformf("u_light", bikeLight)
         bikeRenderer.render(shader, bike, originE, originN, baseH, world.ground.height(bike.x, bike.y))
+        group?.let { g ->
+            for ((i, r) in g.riders.withIndex()) {
+                if (!r.joined) continue
+                val dx = r.bike.x - bike.x; val dy = r.bike.y - bike.y
+                if (dx * dx + dy * dy > 900.0 * 900.0) continue
+                groupLooks[i].render(shader, r.bike, originE, originN, baseH, world.ground.height(r.bike.x, r.bike.y))
+            }
+        }
         shader.setUniformf("u_light", 1f)
         Gdx.gl.glDisable(GL20.GL_CULL_FACE)
         if (gpsOnBike) drawNavScreen()
@@ -351,6 +371,27 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
             bike.reset(p[0], p[1], kotlin.math.atan2(ahead[1] - p[1], ahead[0] - p[0]))
         }
         chase.snap()
+        group?.playerRespawned(tracker.along)
+    }
+
+    /** The group ride chosen on the setup screen, formed up around wherever the ride begins. */
+    private fun startGroup() {
+        val n = settings.groupRiders
+        if (n <= 0) return
+        // The other club bikes first, each rider in a different paint where there's a choice.
+        val bikes = com.northwoodsadv.ride.bikes.Bikes.all
+        val order = bikes.filter { it.id != model.id } + model
+        val rnd = java.util.Random(world.route.length.toLong())
+        val used = HashMap<String, Int>()
+        val models = (0 until n).map { i ->
+            val m = order[i % order.size]
+            val k = used.merge(m.id, 1, Int::plus)!! - 1
+            val paints = m.paints
+            m to if (paints.isEmpty()) null else paints[(k + rnd.nextInt(paints.size)) % paints.size].id
+        }
+        val g = com.northwoodsadv.ride.group.GroupRide(world.route, world.ground, models, settings.groupSlot.coerceIn(0, n), tracker.along, rnd.nextLong())
+        for ((m, paint) in models) groupLooks += BikeRenderer(m.spec, m.look(com.northwoodsadv.ride.render.Detail.RIDE, paint))
+        group = g
     }
 
     private fun toggleLights() { settings.headlights = !settings.headlights; settings.save() }
@@ -458,6 +499,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         val msgW = ui.w - gw - u * 12f
         var my = ui.h - u * 8.5f
         if (autoRide && System.getProperty("nwadv.cleanHud") == null) { ui.text("AUTO-RIDE demo: press Auto to take over", u * 1.5f, my, Ui2.AUTO, Align.left, ui.font, msgW); my -= u * 3f }
+        group?.let { g -> ui.text("GROUP  " + RideSetupScreen.placeName(g.playerSlot, g.riders.size) + " of ${g.size}", u * 1.5f, my, Ui2.GROUP, Align.left, ui.font, msgW); my -= u * 3f }
         if (bannerTimer > 0) banner?.let { ui.text(it, 0f, ui.h * 0.66f, Color.WHITE, Align.center, ui.big, ui.w) }
         val lm = landmark
         if (landmarkTimer > 0 && lm != null) {
@@ -526,8 +568,21 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
             bike.reset(world.spawnX, world.spawnY, world.spawnHeading); tracker.resumeAt(0.0); chase.snap(); paused = false
             safeX = world.spawnX; safeY = world.spawnY; safeHeading = world.spawnHeading
             clearRideSave()
+            group?.placeAround(0.0)
         }
         y -= bh + u
+        group?.let { g ->
+            // Change places: the group pulls up and re-forms around you.
+            val label = "Place: " + RideSetupScreen.placeName(g.playerSlot, g.riders.size)
+            if (ui.button(label, x, y, bw, bh)) {
+                val p = world.route.pointAt(tracker.along); val q = world.route.pointAt(tracker.along + 6)
+                if (world.ground.scenery.solidAt(p[0], p[1], 1.5) == null) bike.reset(p[0], p[1], kotlin.math.atan2(q[1] - p[1], q[0] - p[0]))
+                chase.snap()
+                g.moveTo((g.playerSlot + 1) % g.size, tracker.along)
+                settings.groupSlot = g.playerSlot; settings.save()
+            }
+            y -= bh + u
+        }
         if (ui.button("Main menu", x, y, bw, bh)) game.toMenu()
         y -= bh + u * 2
         ui.text("Keys: W/S throttle/front brake, A/D lean, Space rear brake (hold at a stop to reverse), F stand, Q/E gears, C camera, M map, P auto-ride, Backspace reset",
@@ -540,11 +595,12 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         achievements.save()
         saveRide()
         chunks.dispose(); shader.dispose(); bikeRenderer.dispose(); audio.dispose()
+        groupLooks.forEach { it.dispose() }
         skyShader.dispose(); skyQuad.dispose(); wake.dispose()
         navTex?.dispose(); navBatch.dispose()
     }
 
-    private object Ui2 { val AUTO = Color(0.6f, 0.9f, 1f, 1f) }
+    private object Ui2 { val AUTO = Color(0.6f, 0.9f, 1f, 1f); val GROUP = Color(1f, 0.8f, 0.45f, 1f) }
 
     private companion object {
         val GOLD = Color(0.95f, 0.72f, 0.2f, 1f)

@@ -82,6 +82,9 @@ class GpsUnit(private val world: World, private val tracker: RouteTracker, priva
     }
 
     /** Full map; [compact] keeps one row of data fields (small device screens in the cockpit). */
+    /** Where the other riders in the group are: east, north pairs. */
+    val friends = com.badlogic.gdx.utils.FloatArray()
+
     fun draw(ui: Ui, bike: Motorcycle, x: Float, y: Float, w: Float, h: Float, dt: Float, compact: Boolean = false) {
         val sh = ui.shapes
         val row = ui.lineHeight() + ui.u * 0.4f
@@ -182,6 +185,13 @@ class GpsUnit(private val world: World, private val tracker: RouteTracker, priva
             if (zoom <= (if (place) 4000 else 1300)) labels += Triple(px, py, l.name)
         }
 
+        // The rest of the group.
+        for (k in 0 until friends.size / 2) {
+            val px = sx(friends[k * 2], friends[k * 2 + 1]); val py = sy(friends[k * 2], friends[k * 2 + 1])
+            if (px < x || px > x + w || py < mapY || py > mapY + mapH) continue
+            sh.color = Color.BLACK; sh.circle(px, py, ui.u * 0.75f, 12)
+            sh.color = FRIEND; sh.circle(px, py, ui.u * 0.55f, 12)
+        }
         // Position arrow.
         val a = ui.u * 1.4f
         sh.color = Color.BLACK
@@ -314,6 +324,7 @@ class GpsUnit(private val world: World, private val tracker: RouteTracker, priva
         private val CRUMB = Color(0.15f, 0.45f, 0.95f, 0.85f)
         private val HERO = Color(1f, 0.55f, 0.1f, 0.95f)
         private val ARROW = Color(0.95f, 0.25f, 0.15f, 1f)
+        private val FRIEND = Color(1f, 0.75f, 0.2f, 1f)
         private val CASING = Color(0.55f, 0.55f, 0.55f, 1f)
         private val HIGHWAY = Color(0.98f, 0.8f, 0.35f, 1f)
         private val MAJOR = Color(0.99f, 0.93f, 0.6f, 1f)

@@ -22,7 +22,7 @@ class DesktopPlatform(touch: Boolean = false) : Platform {
  * The screenshot options are for automated visual checks. Development extras: --no-hud,
  * --start-at <route m>, --start-road-at [<road>:]<m>, --dev-streams <route m,...>,
  * --bike <id>, --paint <id>, --unlock-all, --garage, --garage-paints-open, --generator, --dump-scenery,
- * --start-turn <degrees>, --clean-hud (no route title or load notes), --hour <time of day>.
+ * --group <riders>[:<your place>], --start-turn <degrees>, --clean-hud (no route title or load notes), --hour <time of day>.
  */
 fun main(args: Array<String>) {
     var route: RouteParams? = null
@@ -34,6 +34,7 @@ fun main(args: Array<String>) {
     var camera: String? = null
     var touch = false
     var gpsCollapsed: Boolean? = null
+    var group: List<Int>? = null
     var i = 0
     while (i < args.size) {
         when (args[i]) {
@@ -44,6 +45,7 @@ fun main(args: Array<String>) {
             "--camera" -> camera = args[++i]
             "--touch" -> touch = true
             "--gps-collapsed" -> gpsCollapsed = true
+            "--group" -> group = args[++i].split(":").map { it.toInt() }
             "--start-at" -> System.setProperty("nwadv.startAt", args[++i])
             "--start-road-at" -> System.setProperty("nwadv.startRoadAt", args[++i])
             "--no-hud" -> System.setProperty("nwadv.noHud", "1")
@@ -89,6 +91,7 @@ fun main(args: Array<String>) {
             super.create()
             camera?.let { settings.camera = com.northwoodsadv.ride.render.CameraMode.valueOf(it) }
             gpsCollapsed?.let { settings.gpsCollapsed = it }
+            group?.let { settings.groupRiders = it[0]; settings.groupSlot = it.getOrElse(1) { 0 } }
         }
         override fun render() {
             super.render()

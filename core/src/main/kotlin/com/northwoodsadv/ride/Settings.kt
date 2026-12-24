@@ -69,6 +69,10 @@ class Settings : com.northwoodsadv.ride.progress.ProgressStore {
     /** Time of day a ride starts at (hours), or -1 for the clock on the wall. */
     var startHour = prefs.getFloat("startHour", 9f).toDouble()
     var headlights = prefs.getBoolean("headlights", true)
+    /** Computer riders in the group (0 = riding alone), up to [com.northwoodsadv.ride.group.GroupRide.MAX_RIDERS]. */
+    var groupRiders = prefs.getInteger("groupRiders", 0).coerceIn(0, com.northwoodsadv.ride.group.GroupRide.MAX_RIDERS)
+    /** The player's place in the group at the start: 0 leads, [groupRiders] is the sweep at the back. */
+    var groupSlot = prefs.getInteger("groupSlot", 0)
     var camera = runCatching { CameraMode.valueOf(prefs.getString("camera", CameraMode.CHASE.name)) }.getOrDefault(CameraMode.CHASE)
     val assists = Assists(
         steerMode = runCatching { SteerMode.valueOf(prefs.getString("steerMode", SteerMode.LEAN.name)) }.getOrDefault(SteerMode.LEAN),
@@ -89,6 +93,8 @@ class Settings : com.northwoodsadv.ride.progress.ProgressStore {
         prefs.putFloat("timeSpeed", timeSpeed.toFloat())
         prefs.putFloat("startHour", startHour.toFloat())
         prefs.putBoolean("headlights", headlights)
+        prefs.putInteger("groupRiders", groupRiders)
+        prefs.putInteger("groupSlot", groupSlot)
         prefs.putString("bike", bikeId)
         prefs.putString("steerMode", assists.steerMode.name)
         prefs.putBoolean("absFront", assists.absFront)

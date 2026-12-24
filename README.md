@@ -87,7 +87,20 @@ Hampshire's unmaintained Class VI roads.
 - **Ride setup.** Choosing a route (the Sampler, one from the generator, or one of your recent
   routes) leads to the ride setup: the riding assists (difficulty, steering, ABS, traction and wheelie
   control, gears, walking pace) on one tab and the conditions (season, start time, time speed)
-  on the other, then *Confirm and start*. The choices are remembered for the next ride.
+  on another, and the group ride on a third, then *Confirm and start*. The choices are
+  remembered for the next ride.
+- **Group rides (test).** Ride with up to four computer riders from the club, on the other club
+  bikes in a mix of paints, and choose your place in the line: leading, in the middle, or the
+  sweep at the back. Each rider keeps a gap that suits the speed and the going: about two
+  seconds on tarmac (staggered left and right at speed), more on gravel, more again on Class VI,
+  and hero sections one at a time, waiting at the bottom until the rider ahead is through.
+  Riders in front ease off, then pull up and wait for anyone who drops back; anyone close
+  behind makes the leaders press on a little; riders behind close up when the gap opens. Nobody
+  stops in the middle of a rock garden if they can help it, and at the end of the route they
+  pull up in a line. Pass someone (say they've gone down) and you take their place in the line;
+  *Place* in the pause menu moves you to another spot and the group re-forms around you. The
+  others show as orange dots on the GPS. Riders behind you who are left far behind (a fall,
+  say) are put back in their place while out of sight.
 - **Saved progress.** Close the game (or go back to the menu) part way along a route and the
   next time you open that route you pick up where you left off: the main menu shows where
   you'll continue. *Back to start of route* in the pause menu starts it over, and finishing the

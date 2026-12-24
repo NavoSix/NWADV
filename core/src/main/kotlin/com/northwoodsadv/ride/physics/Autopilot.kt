@@ -20,12 +20,23 @@ import kotlin.math.sqrt
  * the physics on real routes: it only uses the same controls the player has.
  */
 class Autopilot(private val route: Polyline, private val ground: Ground) {
-    private var along = 0.0
+    /** Where it is along the route (m). */
+    var along = 0.0; private set
     private val tmp = DoubleArray(3)
     private val tmp2 = DoubleArray(2)
     private val gs = GroundSample()
     var targetSpeed = 0.0; private set
     private var throttleTrim = 0.0
+    /** Group riding: never faster than this (m/s); 0 means stop and wait. */
+    var speedCap = Double.MAX_VALUE
+    /** Group riding: scales its own idea of a safe speed (a follower closing a gap rides a little quicker). */
+    var pace = 1.0
+    /** Group riding: metres left of the route line to ride (staggered formation on paved roads). */
+    var lateral = 0.0
+    private var lateralNow = 0.0
+
+    /** Put back on the route at [s] (moved, not ridden there). */
+    fun relocate(s: Double) { along = s; throttleTrim = 0.0; lateralNow = 0.0 }
 
     fun drive(bike: Motorcycle, assists: Assists, input: RiderInput) {
         route.project(bike.x, bike.y, along - 50, along + 150, tmp2)
@@ -37,6 +48,8 @@ class Autopilot(private val route: Polyline, private val ground: Ground) {
         // Pure pursuit on the route.
         val look = (4.0 + 1.6 * u).coerceIn(7.0, 35.0)
         route.pointAt(along + look, tmp)
+        lateralNow += (lateral - lateralNow) * 0.01
+        if (lateralNow != 0.0) { tmp[0] -= sin(tmp[2]) * lateralNow; tmp[1] += cos(tmp[2]) * lateralNow }
         val ang = wrap(atan2(tmp[1] - bike.y, tmp[0] - bike.x) - bike.yaw)
         val curvature = 2 * sin(ang) / look
         val maxLean = atan(0.6 * bike.sampleF.surface.mu)
@@ -70,11 +83,19 @@ class Autopilot(private val route: Polyline, private val ground: Ground) {
             v = min(v, sqrt(limit * limit + 2 * brake * d))
             d += 10
         }
-        targetSpeed = max(v, 2.5)
+        targetSpeed = min(max(v * pace, 2.5), speedCap.coerceAtLeast(0.0))
+        if (targetSpeed < 0.6 && u < 1.2) {
+            // Waiting for the group: stopped on the brakes, feet down.
+            throttleTrim = 0.0
+            input.throttle = 0.0; input.frontBrake = 0.35; input.rearBrake = 0.2; input.standing = false
+            return
+        }
         val err = targetSpeed - u
         // Proportional plus a slow integral trim (per call, ~60 Hz), so a small single holds
         // speed on a climb as well as a big twin does.
-        throttleTrim = (throttleTrim + err * 0.004).coerceIn(-0.2, 0.6)
+        // Only while holding a speed: pulling away from a stop it would wind up and overshoot.
+        if (abs(err) < 2) throttleTrim = (throttleTrim + err * 0.004).coerceIn(-0.2, 0.6)
+        else if (err < 0) throttleTrim = (throttleTrim - 0.01).coerceAtLeast(-0.2)
         input.throttle = (0.2 + throttleTrim + err * 0.25).coerceIn(0.0, 1.0)
         // Rolls off when the front goes light at speed: a floating front wheel can't steer.
         if (u > 8 && bike.fzF < LIGHT_FRONT) input.throttle *= 0.4

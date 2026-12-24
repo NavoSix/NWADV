@@ -99,7 +99,13 @@ Hampshire's unmaintained Class VI roads.
   stops in the middle of a rock garden if they can help it, and at the end of the route they
   pull up in a line. Pass someone (say they've gone down) and you take their place in the line;
   *Place* in the pause menu moves you to another spot and the group re-forms around you. The
-  others show as orange dots on the GPS. Riders behind you who are left far behind (a fall,
+  others show as orange dots on the GPS. Choose *their pace*: **Leisurely** (at the speed limits,
+  easy in the corners, picking their way through the Class VI), **Spirited** (quicker on the
+  straights and long sweepers, a good clip on Class VI) or **Quick** (well over the limits, and
+  the Class VI as fast as it goes with a fall now and then). Everyone reads the ground ahead and
+  slows for sharp ledges and water bars. At night their headlights light the road, and you hear
+  each bike's own engine, louder as they come close. Bikes that touch push each other aside at
+  walking pace; closing at more than about 7 mph puts both riders down. Riders behind you who are left far behind (a fall,
   say) are put back in their place while out of sight.
 - **Saved progress.** Close the game (or go back to the menu) part way along a route and the
   next time you open that route you pick up where you left off: the main menu shows where

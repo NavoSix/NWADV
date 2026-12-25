@@ -10,6 +10,12 @@ object Palette {
     const val SKY = 0x6a9ad4
     const val HAZE = 0xc4d4e0
     const val CANOPY = 0x2c4426
+    /**
+     * Height (m) above which the far-off mountains are drawn bald: rock and alpine scrub on their
+     * tops, as the higher New Hampshire peaks are (below [com.northwoodsadv.ride.world.Ground.TREELINE]
+     * so the generated ranges show it).
+     */
+    const val BALD = 1050.0
 
     fun ground(s: GroundSample, e: Double, n: Double, near: Boolean, light: Double = 1.0): Float {
         val jitter = (Noise.value2(e * 0.08, n * 0.08, 77) - 0.5) * 0.18
@@ -21,6 +27,11 @@ object Palette {
         if (s.grassStrip) rgb = 0x6a7a38
         if (s.puddle) rgb = 0x5a6e78
         if (s.surface == Surface.ROCK && s.road < 0) rgb = 0x8c8c86
+        // Above the treeline the mountains are bare rock and alpine scrub.
+        if (s.road < 0 && s.height > BALD - 90) {
+            val t = Noise.smoothstep(BALD - 90.0, BALD + 40.0, s.height + 60 * (Noise.value2(e * 0.004, n * 0.004, 31) - 0.5))
+            if (t > 0.5) return shade(if (Noise.value2(e * 0.03, n * 0.03, 33) > 0.45) 0x8a887e else 0x6e6c50, 1 + jitter, 1f)
+        }
         val forestFloor = s.surface == Surface.FOREST
         return shade(rgb, (1 + jitter) * light, if (forestFloor) 0f else 1f)
     }

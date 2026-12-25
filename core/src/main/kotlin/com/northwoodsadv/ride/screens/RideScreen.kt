@@ -103,6 +103,12 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         setIndices(shortArrayOf(0, 1, 2, 0, 2, 3))
     }
     private val wake = WakeFx(world.ground)
+    private val fallsFx = com.northwoodsadv.ride.render.FallsFx(world.ground)
+    /** 0..1: how much the air has cleared for a view (overlooks, summits, Enjoy the view). */
+    private var vista = 0f
+    private val vistaSpots = world.ground.scenery.landmarks.filter { it.kind == "Scenic view" || it.kind == "Summit" }
+
+    private fun nearVista() = vistaSpots.any { kotlin.math.hypot(it.x - bike.x, it.y - bike.y) < 700 }
     private val lightSample = com.northwoodsadv.ride.world.GroundSample()
     private var bikeLight = 1f
     private var time = 0f
@@ -150,7 +156,8 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         val ui = game.ui
         if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE) || Gdx.input.isKeyJustPressed(Input.Keys.BACK)) { if (viewing) endView() else paused = !paused }
         // Development: straight into the view when there's one (desktop --view pan|wide).
-        devView?.let { m -> if (!viewing && time > 1f) viewSpot()?.let { startView(it); viewWide = m == "wide"; devView = null } }
+        devView?.let { m -> if (!viewing && time > 1f) (viewSpot() ?: world.ground.scenery.landmarks.minByOrNull { kotlin.math.hypot(it.x - bike.x, it.y - bike.y) }
+            ?.takeIf { kotlin.math.hypot(it.x - bike.x, it.y - bike.y) < 300 })?.let { startView(it); viewWide = m == "wide"; devView = null } }
         if (Gdx.input.isKeyJustPressed(Input.Keys.V)) { if (viewing) endView() else viewSpot()?.let { startView(it) } }
         if (Gdx.input.isKeyJustPressed(Input.Keys.C)) cycleCamera()
         if (Gdx.input.isKeyJustPressed(Input.Keys.P)) autoRide = !autoRide
@@ -199,11 +206,15 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         // --- 3D -----------------------------------------------------------------------------
         rebase(false)
         bikeRenderer.chassisTransform(bike, originE, originN, baseH, bikeM)
-        if (viewing) { viewCamera(dt); chunks.update(bike.x, bike.y, 4500.0) }
+        // Clearer air and a longer view at an overlook or a summit (and while taking in the view).
+        vista += ((if (viewing || nearVista()) 1f else 0f) - vista) * (1 - kotlin.math.exp(-dt * 0.8f))
+        val viewDist = 4500.0 + 6000.0 * vista
+        if (viewing) { viewCamera(dt); chunks.update(bike.x, bike.y, viewDist) }
         else {
             chase.update(dt, bike, world.ground, originE, originN, baseH, bikeM)
-            chunks.update(chase.worldE, chase.worldN, 4500.0)
+            chunks.update(chase.worldE, chase.worldN, viewDist)
         }
+        cam.far = (viewDist + 1500).toFloat(); cam.update()
 
         group?.let { g ->
             gps.friends.clear()
@@ -215,7 +226,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         Gdx.gl.glClearColor(sky[0], sky[1], sky[2], 1f)
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
         time += dt
-        if (!paused) wake.update(dt.toDouble(), bike)
+        if (!paused) { wake.update(dt.toDouble(), bike); fallsFx.update(dt.toDouble()) }
         // Shade under the canopy, eased so riding into a tunnel of trees darkens gradually.
         world.ground.sample(bike.x, bike.y, lightSample, false)
         val lightHere = if (lightSample.road >= 0) Canopy.light(world.ground, world.ground.roads[lightSample.road], lightSample.along, lightSample.lateral, bike.x, bike.y) else 1.0
@@ -249,7 +260,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         shader.setUniformf("u_camPos", cam.position)
         shader.setUniformf("u_fogColor", haze[0], haze[1], haze[2])
         shader.setUniformf("u_skyTop", sky[0], sky[1], sky[2])
-        shader.setUniformf("u_fogDensity", 1f / 2600f)
+        shader.setUniformf("u_fogDensity", 1f / (2600f + 3400f * vista))
         val dim = 0.25f + 0.75f * (1 - day.darkness)
         shader.setUniformf("u_canopy", canopy[0] * dim, canopy[1] * dim, canopy[2] * dim)
         shader.setUniformf("u_canopyRange", 150f, 330f)
@@ -273,6 +284,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         if (gpsOnBike) drawNavScreen()
         chunks.renderWater(shader, cam, originE, originN)
         wake.render(shader, originE, originN, baseH)
+        fallsFx.render(shader, cam.position.x + originE, -cam.position.z + originN, originE, originN, baseH)
         Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
 
         // --- HUD ----------------------------------------------------------------------------
@@ -623,6 +635,8 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
 
     private var viewing = false
     private var devView: String? = System.getProperty("nwadv.view")
+    /** Development: hold the turning view facing the way it starts (desktop --view front). */
+    private val holdPan = devView == "front"
     private var viewWide = false
     private var viewSpotNow: Landmark? = null
     private var viewTime = 0f
@@ -647,7 +661,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         // Face the place itself when it's off down the road; standing at it, face the open side,
         // where the ground falls away furthest.
         val d = kotlin.math.hypot(spot.x - bike.x, spot.y - bike.y)
-        viewYaw = if (d > 40) kotlin.math.atan2(spot.y - bike.y, spot.x - bike.x) else (0 until 16).map { it * Math.PI / 8 }.minBy { a ->
+        viewYaw = if (spot.kind == "Waterfall" && d > 15) kotlin.math.atan2(spot.y - bike.y, spot.x - bike.x) else if (!spot.view.isNaN()) spot.view else if (d > 40) kotlin.math.atan2(spot.y - bike.y, spot.x - bike.x) else (0 until 16).map { it * Math.PI / 8 }.minBy { a ->
             (1..4).sumOf { k -> world.ground.height(bike.x + kotlin.math.cos(a) * k * 120, bike.y + kotlin.math.sin(a) * k * 120, false) }
         }
         viewPos.set(cam.position); viewDir.set(cam.direction); viewFov = cam.fieldOfView
@@ -665,9 +679,23 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         val tx: Double; val ty: Double; val th: Double; val lookYaw: Double; val pitch: Double; val fov: Float
         if (!viewWide) {
             // A slow turn, a full circle in about a minute, from the direction of the view.
-            lookYaw = viewYaw + viewTime * (2 * Math.PI / 60)
-            val side = bike.yaw + Math.PI / 2
-            tx = bike.x + kotlin.math.cos(side) * 1.4; ty = bike.y + kotlin.math.sin(side) * 1.4
+            lookYaw = viewYaw + if (holdPan) 0.0 else viewTime * (2 * Math.PI / 60)
+            val spot = viewSpotNow
+            if (spot != null && (spot.kind == "Scenic view" || spot.kind == "Summit") && kotlin.math.hypot(spot.x - bike.x, spot.y - bike.y) < 90) {
+                // Up at the brink, where the view opens out (out past the fire tower on a summit).
+                val out = if (spot.kind == "Summit") 14.0 else -1.5
+                tx = spot.x + kotlin.math.cos(viewYaw) * out; ty = spot.y + kotlin.math.sin(viewYaw) * out
+            } else if (spot != null && spot.kind == "Waterfall" && kotlin.math.hypot(spot.x - bike.x, spot.y - bike.y) > 30) {
+                // Walk up the glade towards the falls.
+                val toward = kotlin.math.atan2(spot.y - bike.y, spot.x - bike.x)
+                val d = kotlin.math.hypot(spot.x - bike.x, spot.y - bike.y) - 24
+                tx = bike.x + kotlin.math.cos(toward) * d; ty = bike.y + kotlin.math.sin(toward) * d
+            } else {
+                // Beside the bike on the side you're looking, so it isn't in the way.
+                val left = kotlin.math.cos(viewYaw - bike.yaw - Math.PI / 2) > 0
+                val side = bike.yaw + if (left) Math.PI / 2 else -Math.PI / 2
+                tx = bike.x + kotlin.math.cos(side) * 1.6; ty = bike.y + kotlin.math.sin(side) * 1.6
+            }
             th = g.height(tx, ty, false) + 1.7
             pitch = -0.05; fov = 60f
         } else {
@@ -751,7 +779,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         saveRide()
         chunks.dispose(); shader.dispose(); bikeRenderer.dispose(); audio.dispose()
         groupLooks.forEach { it.dispose() }
-        skyShader.dispose(); skyQuad.dispose(); wake.dispose()
+        skyShader.dispose(); skyQuad.dispose(); wake.dispose(); fallsFx.dispose()
         navTex?.dispose(); navBatch.dispose()
     }
 

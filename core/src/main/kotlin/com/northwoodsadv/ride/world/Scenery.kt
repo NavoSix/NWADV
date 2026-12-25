@@ -20,6 +20,18 @@ enum class PropKind(val solid: Boolean) {
     /** Orange board at each end of a hero section. */
     HERO_SIGN(false),
     ERRATIC(true), MONUMENT(true), TOWER(true),
+    /** A town green's bandstand (white, eight posts, pointed roof). */
+    GAZEBO(true),
+    FLAGPOLE(false),
+    /** Black cast-iron street lamp on a main street. */
+    LAMP_POST(false),
+    /** A big maple or elm on a green or a main street (the forest's trees don't grow in town). */
+    SHADE_TREE(true),
+    BENCH(false),
+    /** Coin-operated binoculars at an overlook. */
+    VIEWER(false),
+    /** Falls: a rock face [Prop.h] high and [Prop.hz] x 2 wide, the water facing [Prop.heading] (downstream). */
+    WATERFALL(false),
 }
 
 /**
@@ -48,8 +60,11 @@ enum class RunKind { GUARDRAIL, BRIDGE_RAIL, STONE_WALL, RAIL_FENCE, BOARD_FENCE
 
 class Run(val kind: RunKind, val xs: DoubleArray, val ys: DoubleArray, val seed: Int, val width: Double = 0.0)
 
-/** Something worth knowing about on the ride: named on the GPS and when you pass it. */
-class Landmark(val name: String, val kind: String, val x: Double, val y: Double)
+/**
+ * Something worth knowing about on the ride: named on the GPS and when you pass it. [view] is the
+ * way to look to take it in (radians, east = 0), where there's a best way.
+ */
+class Landmark(val name: String, val kind: String, val x: Double, val y: Double, val view: Double = Double.NaN)
 
 /** One road leaving a junction. */
 class JunctionArm(val road: Int, val heading: Double, val name: String?, val rank: Int)
@@ -115,7 +130,8 @@ class Scenery(
                 val dx = x - p.x; val dy = y - p.y
                 val c = cos(p.heading); val s = sin(p.heading)
                 val u = dx * c + dy * s; val v = -dx * s + dy * c
-                val round = p.kind == PropKind.SILO || p.kind == PropKind.ERRATIC || p.kind == PropKind.HAY_BALE || p.kind == PropKind.TOWER
+                val round = p.kind == PropKind.SILO || p.kind == PropKind.ERRATIC || p.kind == PropKind.HAY_BALE || p.kind == PropKind.TOWER ||
+                    p.kind == PropKind.SHADE_TREE || p.kind == PropKind.GAZEBO
                 if (round) { if (u * u / ((p.hx + r) * (p.hx + r)) + v * v / ((p.hz + r) * (p.hz + r)) < 1) return p }
                 else if (abs(u) < p.hx + r && abs(v) < p.hz + r) return p
             }

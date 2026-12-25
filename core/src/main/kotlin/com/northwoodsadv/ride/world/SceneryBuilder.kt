@@ -810,7 +810,8 @@ class SceneryBuilder(
             val seed = (sp.id xor (sp.id ushr 32)).toInt()
             when {
                 t["place"] == "town" || t["place"] == "village" -> if (name != null) town(sp.x, sp.y, name, t["place"] == "town", seed)
-                t["tourism"] == "viewpoint" -> viewpoint(sp.x, sp.y, name, seed, marked)
+                t["place"] == "hamlet" -> hamlet(sp.x, sp.y, seed)
+                t["tourism"] == "viewpoint" -> viewpoint(sp.x, sp.y, name, seed, marked, t["nwadv:view"]?.toDoubleOrNull())
                 t["natural"] == "stone" || t["natural"] == "rock" -> {
                     val size = (t["height"]?.removeSuffix("m")?.trim()?.toDoubleOrNull() ?: 5.0).coerceIn(2.0, 12.0)
                     boulder(sp.x, sp.y, size, seed, name, marked)
@@ -833,22 +834,36 @@ class SceneryBuilder(
                     if (name == null) continue
                     val c = roadsideSign(sp.x, sp.y)
                     if (c != null) props += Prop(PropKind.BROWN_SIGN, c[0], c[1], c[2], 0.05, 0.9, 2.4, seed, wrap(name, 14))
-                    if (marked) landmarks += Landmark(name, if (t["waterway"] == "waterfall") "Waterfall" else "Attraction", sp.x, sp.y)
+                    val fh = t["nwadv:height"]?.toDoubleOrNull()
+                    val view = if (fh != null) falls(sp.x, sp.y, fh, t["nwadv:width"]?.toDoubleOrNull() ?: 8.0, t["nwadv:up"]?.toDoubleOrNull() ?: 0.0, seed) else Double.NaN
+                    if (marked) landmarks += Landmark(name, if (t["waterway"] == "waterfall") "Waterfall" else "Attraction", sp.x, sp.y, view)
                 }
                 t["amenity"] == "place_of_worship" && osm.buildings.isEmpty() -> {
+                    // A town that laid out its own green has its church on it already.
+                    if (townChurches.any { hypot(it[0] - sp.x, it[1] - sp.y) < 400 }) continue
                     val c = offRoad(sp.x, sp.y, 16.0) ?: continue
                     props += Prop(PropKind.CHURCH, c[0], c[1], c[2], 9.0, 5.5, 7.5, seed, listOfNotNull(name), 0xf4f2ea)
                     claim(c[0], c[1], 10.0, 7.0, c[2])
                     rectArea(Landcover.OPEN, c[0], c[1], 22.0, 18.0, c[2])
                 }
-                t["natural"] == "peak" && marked -> landmarks += Landmark(name + (t["ele"]?.toDoubleOrNull()?.let { " (%,d ft)".format(java.util.Locale.US, (it * 3.28084).toInt()) } ?: ""), "Summit", sp.x, sp.y)
+                t["natural"] == "peak" && marked -> {
+                    val view = t["nwadv:view"]?.toDoubleOrNull()
+                    if (view != null) clearView(sp.x, sp.y, view, 380.0)
+                    landmarks += Landmark(name + (t["ele"]?.toDoubleOrNull()?.let { " (%,d ft)".format(java.util.Locale.US, (it * 3.28084).toInt()) } ?: ""), "Summit", sp.x, sp.y, view ?: Double.NaN)
+                }
             }
         }
     }
 
+    /** Where towns and hamlets put their own church (the map's church nearby then isn't built again). */
+    private val townChurches = ArrayList<DoubleArray>()
+
     /**
      * A town or village on the route: a green town-line sign on the way in and on the way out,
-     * and a landmark at its centre.
+     * and its centre: a main street of shops and civic buildings close along the road, with lamps
+     * and shade trees, and (more often than not) a green with a white church facing it and a
+     * bandstand, a war memorial or a flagpole on it. What each place has, and how it's laid out,
+     * comes from its seed, so a route's towns are always the same and no two quite alike.
      */
     private fun town(x: Double, y: Double, name: String, big: Boolean, seed: Int) {
         route.project(x, y, 0.0, Double.MAX_VALUE, routeTmp)
@@ -860,7 +875,122 @@ class SceneryBuilder(
             val c = roadsideSign(p[0], p[1]) ?: continue
             props += Prop(PropKind.TOWN_SIGN, c[0], c[1], c[2], 0.05, 0.9, 2.4, seed + k, wrap(name, 14))
         }
-        landmarks += Landmark(name, if (big) "Town" else "Village", x, y)
+        landmarks += Landmark(name, if (big) "Town" else "Village", x, y, townCentre(s, name, big, seed))
+    }
+
+    /** Builds the centre of a town at route distance [s]; returns the way to look at its green (or along its main street). */
+    private fun townCentre(s: Double, name: String, big: Boolean, seed: Int): Double {
+        val rnd = java.util.Random(seed.toLong() * 104729 + 7)
+        val half = if (big) 120.0 + 80 * rnd.nextDouble() else 55.0 + 35 * rnd.nextDouble()
+        if (s - half < 40 || s + half > route.length - 40) return Double.NaN
+        route.pointAt(s, p)
+        if (!nearestRoad(p[0], p[1], 20.0)) return Double.NaN
+        val road = roads[hit.line]
+        val edge = road.halfWidth + ground.shoulder(road)
+        val bothSides = big || rnd.nextDouble() < 0.45
+        val mainSide = if (rnd.nextBoolean()) 1 else -1
+        val greenSide = if (bothSides) (if (rnd.nextBoolean()) 1 else -1) else -mainSide
+        val hasGreen = rnd.nextDouble() < if (big) 0.85 else 0.6
+        val greenAt = s + (rnd.nextDouble() - 0.5) * half * 0.8
+        val greenLen = if (big) 34.0 + 18 * rnd.nextDouble() else 24.0 + 12 * rnd.nextDouble()
+        val greenDeep = if (big) 28.0 + 14 * rnd.nextDouble() else 22.0 + 10 * rnd.nextDouble()
+        // Shops and the rest along the street, in a seeded order.
+        val shops = ArrayList(SHOPS.shuffled(rnd)).take(if (big) 9 else 4).toMutableList()
+        val civic = CIVIC.shuffled(rnd).take(if (big) 3 else 1 + rnd.nextInt(2))
+        shops.addAll(rnd.nextInt(shops.size + 1).coerceAtMost(shops.size), civic)
+        val q = DoubleArray(3)
+        fun spot(at: Double, side: Int, lat: Double): DoubleArray {
+            route.pointAt(at, q)
+            val out = DoubleArray(3)
+            out[0] = q[0] - sin(q[2]) * side * lat; out[1] = q[1] + cos(q[2]) * side * lat
+            out[2] = q[2] + if (side > 0) -PI / 2 else PI / 2 // facing the road
+            return out
+        }
+        // Keep the street open: lawns and paving, not forest, on both sides.
+        for (side in intArrayOf(1, -1)) {
+            var a = s - half - 20
+            while (a < s + half + 20) { val c = spot(a, side, edge + 24); rectArea(Landcover.OPEN, c[0], c[1], 22.0, 14.0, c[2]); a += 20 }
+        }
+        var view = Double.NaN
+        if (hasGreen) {
+            // The green: open grass a little back from the road, the church across it.
+            val g = spot(greenAt, greenSide, edge + 6 + greenDeep)
+            rectArea(Landcover.OPEN, g[0], g[1], greenDeep + 4, greenLen + 4, g[2])
+            claim(g[0], g[1], greenDeep, greenLen, g[2])
+            val fx = cos(g[2]); val fy = sin(g[2]) // towards the road
+            val lx = -fy; val ly = fx
+            val centre = rnd.nextInt(3)
+            when (centre) {
+                0 -> props += Prop(PropKind.GAZEBO, g[0], g[1], g[2], 3.4, 3.4, 6.5, seed + 1)
+                1 -> props += Prop(PropKind.MONUMENT, g[0], g[1], g[2], 0.7, 0.7, 6.0 + 3 * rnd.nextDouble(), seed + 1, listOf("$name veterans"))
+                else -> {
+                    props += Prop(PropKind.GAZEBO, g[0] + lx * greenLen * 0.35, g[1] + ly * greenLen * 0.35, g[2], 3.4, 3.4, 6.5, seed + 1)
+                    props += Prop(PropKind.MONUMENT, g[0] - lx * greenLen * 0.4, g[1] - ly * greenLen * 0.4, g[2], 0.7, 0.7, 2.6, seed + 2, listOf("Lest we forget"))
+                }
+            }
+            props += Prop(PropKind.FLAGPOLE, g[0] + fx * (greenDeep - 4), g[1] + fy * (greenDeep - 4), g[2], 0.1, 0.1, 11.0 + 3 * rnd.nextDouble(), seed + 3)
+            // Shade trees round the edge, benches under them.
+            val trees = 4 + rnd.nextInt(5)
+            for (k in 0 until trees) {
+                val t = k.toDouble() / trees * 2 * PI + rnd.nextDouble() * 0.4
+                val tx = g[0] + fx * cos(t) * (greenDeep - 3) + lx * sin(t) * (greenLen - 3)
+                val ty = g[1] + fy * cos(t) * (greenDeep - 3) + ly * sin(t) * (greenLen - 3)
+                val th = 13.0 + 7 * rnd.nextDouble()
+                props += Prop(PropKind.SHADE_TREE, tx, ty, rnd.nextDouble() * PI, 0.45, 0.45, th, seed + 10 + k)
+                if (k % 2 == 0) props += Prop(PropKind.BENCH, tx - fx * 2.2, ty - fy * 2.2, g[2], 0.3, 0.9, 0.9, seed + 20 + k)
+            }
+            // The church, facing across the green to the road.
+            val cx = g[0] - fx * (greenDeep + 14); val cy = g[1] - fy * (greenDeep + 14)
+            if (dryLand(cx, cy) && free(cx, cy, 10.0, 7.0, g[2])) {
+                props += Prop(PropKind.CHURCH, cx, cy, g[2], 10.0, 6.0, 8.0, seed + 4, listOf("$name church"), 0xf4f2ea)
+                claim(cx, cy, 11.0, 8.0, g[2])
+                rectArea(Landcover.OPEN, cx, cy, 20.0, 16.0, g[2])
+                townChurches += doubleArrayOf(cx, cy)
+                driveway(cx, cy, g[2], 10.0, null)
+            }
+            view = g[2] + PI
+        }
+        // The main street: buildings shoulder to shoulder behind a sidewalk.
+        var i = 0
+        for (side in intArrayOf(mainSide, -mainSide)) {
+            if (side != mainSide && !bothSides) break
+            var a = s - half
+            while (a < s + half && i < shops.size * 2) {
+                val w = (if (big) 4.0 else 3.6) + 3.0 * rnd.nextDouble() // half width along the street
+                val deep = 6.0 + 3 * rnd.nextDouble()
+                val at = a + w
+                a += w * 2 + 0.6 + 2.5 * rnd.nextDouble() + if (rnd.nextDouble() < 0.15) 6.0 else 0.0
+                if (hasGreen && side == greenSide && kotlin.math.abs(at - greenAt) < greenLen + w + 4) continue
+                val c = spot(at, side, edge + SIDEWALK + deep)
+                if (!dryLand(c[0], c[1]) || !free(c[0], c[1], deep, w, c[2]) || nearJunction(c[0], c[1], 14.0)) continue
+                val what = shops[i % shops.size]; i++
+                val civicOne = what in CIVIC
+                val brick = !civicOne && rnd.nextDouble() < if (big) 0.6 else 0.3
+                val floors = when { civicOne -> 2; big -> 2 + rnd.nextInt(2); else -> 1 + rnd.nextInt(2) }
+                val color = when {
+                    civicOne -> if (what == "Town Hall" || what == "Library") 0xf4f2ea else 0xb84a2a
+                    brick -> BRICKS[rnd.nextInt(BRICKS.size)]
+                    else -> CLAPBOARD[rnd.nextInt(CLAPBOARD.size)]
+                }
+                val roof = when { civicOne && what == "Town Hall" -> 3; brick -> 2; rnd.nextDouble() < 0.5 -> 2; else -> 0 }
+                props += Prop(PropKind.STORE, c[0], c[1], c[2], deep, w, floors * 3.4 + 0.6, seed + 100 + i,
+                    listOf(if (what == "Town Hall") "$name Town Hall" else what), color, roof)
+                claim(c[0], c[1], deep + 0.5, w + 0.3, c[2])
+            }
+        }
+        // Street lamps at the curb, and a few trees along it.
+        for (side in intArrayOf(1, -1)) {
+            var a = s - half + 6
+            var k = 0
+            while (a < s + half) {
+                val c = spot(a, side, edge + 1.0)
+                if (!nearJunction(c[0], c[1], 10.0) && ground.roadClearance(c[0], c[1]) > 0.6)
+                    props += Prop(if (k % 3 == 2 && big) PropKind.SHADE_TREE else PropKind.LAMP_POST, c[0], c[1], c[2], 0.3, 0.3, if (k % 3 == 2 && big) 12.0 else 4.2, seed + 300 + k)
+                a += 26.0; k++
+            }
+        }
+        if (view.isNaN()) { route.pointAt(s, q); view = q[2] }
+        return view
     }
 
     private fun wrap(text: String, width: Int): List<String> {
@@ -907,8 +1037,8 @@ class SceneryBuilder(
         return c
     }
 
-    private fun viewpoint(x: Double, y: Double, name: String?, seed: Int, marked: Boolean) {
-        // Clear the view downhill: the lowest direction 200 m out.
+    private fun viewpoint(x: Double, y: Double, name: String?, seed: Int, marked: Boolean, view: Double? = null) {
+        // The way to look: given by the map, or else downhill, the lowest direction 200 m out.
         val h0 = elevation.height(x, y)
         var bestA = 0.0; var bestH = Double.MAX_VALUE
         for (k in 0 until 24) {
@@ -916,20 +1046,96 @@ class SceneryBuilder(
             val h = elevation.height(x + cos(a) * 200, y + sin(a) * 200)
             if (h < bestH) { bestH = h; bestA = a }
         }
-        if (h0 - bestH > 15) {
-            val xs = DoubleArray(8); val ys = DoubleArray(8)
-            xs[0] = x; ys[0] = y
-            for (k in 0..5) { val a = bestA - 0.5 + k * 0.2; xs[k + 1] = x + cos(a) * 320; ys[k + 1] = y + sin(a) * 320 }
-            xs[7] = x; ys[7] = y
-            clearings += Landcover.Area(Landcover.CLEARING, listOf(xs to ys))
-            // A low wall along the brink.
-            val wx = x + cos(bestA) * 6; val wy = y + sin(bestA) * 6
-            val tx = cos(bestA + PI / 2); val ty = sin(bestA + PI / 2)
+        val dir = view ?: bestA
+        if (view != null || h0 - bestH > 15) {
+            clearView(x, y, dir, if (view != null) 520.0 else 320.0)
+            // A low wall along the brink, a bench and a pair of coin binoculars looking out.
+            val wx = x + cos(dir) * 6; val wy = y + sin(dir) * 6
+            val tx = cos(dir + PI / 2); val ty = sin(dir + PI / 2)
             if (ground.roadClearance(wx, wy) > 1.0) runs += Run(RunKind.STONE_WALL, DoubleArray(7) { wx + tx * (it - 3) * 3.0 }, DoubleArray(7) { wy + ty * (it - 3) * 3.0 }, seed)
+            val bx = x + cos(dir) * 3.2 + tx * 2.5; val by = y + sin(dir) * 3.2 + ty * 2.5
+            if (ground.roadClearance(bx, by) > 1.5) props += Prop(PropKind.BENCH, bx, by, dir + PI, 0.3, 0.9, 0.9, seed)
+            val vx = x + cos(dir) * 4.2 - tx * 2.2; val vy = y + sin(dir) * 4.2 - ty * 2.2
+            if (ground.roadClearance(vx, vy) > 1.5) props += Prop(PropKind.VIEWER, vx, vy, dir, 0.2, 0.2, 1.4, seed)
+            rectArea(Landcover.OPEN, x + cos(dir) * 2, y + sin(dir) * 2, 9.0, 12.0, dir)
         }
         val c = roadsideSign(x, y)
         if (c != null) props += Prop(PropKind.BROWN_SIGN, c[0], c[1], c[2], 0.05, 0.9, 2.4, seed, listOf("SCENIC", "VIEW") + (name?.let { wrap(it, 14).take(2) } ?: emptyList()))
-        if (marked) landmarks += Landmark(name ?: "Scenic view", "Scenic view", x, y)
+        if (marked) landmarks += Landmark(name ?: "Scenic view", "Scenic view", x, y, dir)
+    }
+
+    /** Clears the trees in a fan from (x, y) towards [dir], [reach] metres out, so there's a view. */
+    private fun clearView(x: Double, y: Double, dir: Double, reach: Double) {
+        // Nobody builds in the view: keep houses off the first stretch of it.
+        for (k in 1..6) { val r = k * 30.0; claim(x + cos(dir) * r, y + sin(dir) * r, 14.0, 10.0 + r * 0.5, dir) }
+        val n = 9
+        val xs = DoubleArray(n + 3); val ys = DoubleArray(n + 3)
+        xs[0] = x - cos(dir) * 4; ys[0] = y - sin(dir) * 4
+        for (k in 0 until n) {
+            val a = dir - 0.7 + k * 1.4 / (n - 1)
+            xs[k + 1] = x + cos(a) * reach; ys[k + 1] = y + sin(a) * reach
+        }
+        xs[n + 1] = xs[0]; ys[n + 1] = ys[0]
+        xs[n + 2] = xs[0]; ys[n + 2] = ys[0]
+        clearings += Landcover.Area(Landcover.CLEARING, listOf(xs to ys))
+        // And all round where you stand, so no tree stands in front of the view.
+        clearings += Landcover.Area(Landcover.CLEARING, listOf(DoubleArray(13) { x + cos(it * PI / 6) * 34 } to DoubleArray(13) { y + sin(it * PI / 6) * 34 }))
+    }
+
+    /**
+     * A hamlet in the valley below an overlook: a white church, a few houses and a farm round a
+     * crossroads, set in fields. It's there to be seen from up top.
+     */
+    private fun hamlet(x: Double, y: Double, seed: Int) {
+        val rnd = java.util.Random(seed.toLong() * 7919 + 17)
+        val turn = rnd.nextDouble() * PI
+        rectArea(Landcover.OPEN, x, y, 230.0, 170.0, turn)
+        fun put(kind: PropKind, px: Double, py: Double, hd: Double, hx: Double, hz: Double, h: Double, k: Int, color: Int, roof: Int = 0) {
+            if (!dryLand(px, py) || !free(px, py, hx + 2, hz + 2, hd)) return
+            props += Prop(kind, px, py, hd, hx, hz, h, seed + k, color = color, roof = roof)
+            claim(px, py, hx + 2, hz + 2, hd)
+        }
+        put(PropKind.CHURCH, x, y, turn, 9.0, 5.5, 7.5, 0, 0xf4f2ea)
+        townChurches += doubleArrayOf(x, y)
+        val houses = 7 + rnd.nextInt(7)
+        for (k in 0 until houses) {
+            val a = rnd.nextDouble() * 2 * PI; val r = 30 + 120 * rnd.nextDouble()
+            val hd = turn + (rnd.nextInt(4)) * PI / 2 + (rnd.nextDouble() - 0.5) * 0.3
+            put(PropKind.HOUSE, x + cos(a) * r, y + sin(a) * r, hd, 4.0 + 2 * rnd.nextDouble(), 5.0 + 3 * rnd.nextDouble(), if (rnd.nextBoolean()) 5.6 else 4.2,
+                k + 1, buildingColor(PropKind.HOUSE, seed + k), if (rnd.nextDouble() < 0.15) 3 else 0)
+        }
+        for (k in 0 until 1 + rnd.nextInt(2)) {
+            val a = rnd.nextDouble() * 2 * PI; val r = 120 + 80 * rnd.nextDouble()
+            val bx = x + cos(a) * r; val by = y + sin(a) * r
+            put(PropKind.BARN, bx, by, turn, 9.0, 6.5, 7.0, 40 + k, buildingColor(PropKind.BARN, seed + k), if (rnd.nextBoolean()) 1 else 0)
+            put(PropKind.SILO, bx + cos(turn + PI / 2) * 10, by + sin(turn + PI / 2) * 10, turn, 2.6, 2.6, 15.0, 50 + k, buildingColor(PropKind.SILO, seed + k))
+        }
+    }
+
+    /**
+     * Falls at (x, y): a rock face across the brook, the water coming over it towards the road,
+     * the trees cleared between so you can see it from the crossing. Returns the way to look at
+     * it from the road.
+     */
+    private fun falls(x: Double, y: Double, height: Double, width: Double, up: Double, seed: Int): Double {
+        val down = up + PI
+        props += Prop(PropKind.WATERFALL, x, y, down, 2.0, width / 2, height, seed)
+        // Bare rock round the pool and up the face, an open glade down to the road.
+        rectArea(Landcover.ROCK, x + cos(down) * 4, y + sin(down) * 4, 9.0, width / 2 + 7, down)
+        // The glade runs straight from the falls to the nearest bit of the route, so you see them from the road.
+        route.project(x, y, 0.0, Double.MAX_VALUE, routeTmp)
+        route.pointAt(routeTmp[0], p)
+        val toRoad = atan2(p[1] - y, p[0] - x); val dist = hypot(p[0] - x, p[1] - y)
+        rectArea(Landcover.OPEN, x + cos(toRoad) * dist / 2, y + sin(toRoad) * dist / 2, dist / 2 + 4, width / 2 + 16, toRoad)
+        claim(x, y, 8.0, width / 2 + 6, down)
+        for (k in 0 until 5) {
+            val a = down + (Noise.rand(seed, k, 81) - 0.5) * 2.2
+            val r = width / 2 + 2 + 5 * Noise.rand(seed, k, 82)
+            val bx = x + cos(down) * 5 + cos(a) * r * 0.7; val by = y + sin(down) * 5 + sin(a) * r * 0.7
+            val size = 1.2 + 1.6 * Noise.rand(seed, k, 83)
+            props += Prop(PropKind.ERRATIC, bx, by, Noise.rand(seed, k, 84) * PI, size * 0.8, size * 0.65, size, seed + k)
+        }
+        return toRoad + PI
     }
 
     private fun boulder(x: Double, y: Double, size: Double, seed: Int, name: String?, marked: Boolean = false) {
@@ -966,6 +1172,13 @@ class SceneryBuilder(
     }
 
     companion object {
+        /** Sidewalk between a main street's curb and its shop fronts (m). */
+        private const val SIDEWALK = 3.2
+        private val SHOPS = listOf("General Store", "Diner", "Hardware", "Pharmacy", "Bakery", "Antiques", "Outfitters", "Pizza", "Books",
+            "Tavern", "Cafe", "Barber", "Bank", "Ice Cream", "Market", "Bike Shop", "Inn", "Gallery", "Feed and Grain", "Sporting Goods")
+        private val CIVIC = listOf("Town Hall", "Post Office", "Library", "Fire Station")
+        private val BRICKS = intArrayOf(0x8a4a3a, 0x9a5a44, 0x7a3a30, 0xa06048)
+        private val CLAPBOARD = intArrayOf(0xf4f2ea, 0xe8e0c8, 0xd8dcd8, 0xe8d898, 0x9ab0a0, 0x8a9aaa, 0xb84a3a, 0x2e4a3a)
         private const val OCC = 5.0
         private const val WIDE = 150.0
         const val DRIVEWAY_ID = -2_000_000L

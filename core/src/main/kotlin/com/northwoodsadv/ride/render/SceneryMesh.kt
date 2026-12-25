@@ -19,7 +19,9 @@ import kotlin.math.sin
  * only what reads from a distance (buildings, walls, rails, big rocks). Not thread-safe: one per
  * chunk build.
  */
-internal class SceneryMesh(private val ground: Ground, private val baseH: Double) {
+internal class SceneryMesh(private val ground: Ground, private val baseH: Double,
+                            /** Leaf colour for a tint (0..1) and brightness, in the season's colours. */
+                            private val leaf: (Double, Double) -> Float = { t, k -> Palette.shade(0x3f6a2a, (0.85 + 0.3 * t) * k) }) {
     /** A prop's local frame: u along its heading, v to its left, y up from [gy]. */
     private inner class Frame {
         var px = 0.0; var py = 0.0; var gy = 0.0; var c = 1.0; var s = 0.0; var e0 = 0.0; var n0 = 0.0
@@ -86,9 +88,12 @@ internal class SceneryMesh(private val ground: Ground, private val baseH: Double
         val near = d.level == 0
         scenery.forEachProp(d.e0, d.n0, d.e0 + d.size, d.n0 + d.size) { p ->
             if (!near && !farVisible(p.kind)) return@forEachProp
+            // Far off (an overlook's view): only the buildings, to pick out the towns by.
+            if (d.level >= 2 && !horizonVisible(p.kind)) return@forEachProp
             val m = ms.room(3000) ?: return@forEachProp
             prop(m, p, d, near)
         }
+        if (d.level >= 2) return
         for (ri in scenery.runsNear(d.e0, d.n0, d.e0 + d.size, d.n0 + d.size)) {
             val r = scenery.runs[ri]
             if (!near && (r.kind == RunKind.RAIL_FENCE || r.kind == RunKind.BOARD_FENCE)) continue
@@ -99,7 +104,12 @@ internal class SceneryMesh(private val ground: Ground, private val baseH: Double
 
     private fun farVisible(k: PropKind) = when (k) {
         PropKind.HOUSE, PropKind.BARN, PropKind.SILO, PropKind.SHED, PropKind.CHURCH, PropKind.STORE,
-        PropKind.ERRATIC, PropKind.TOWER, PropKind.MONUMENT -> true
+        PropKind.ERRATIC, PropKind.TOWER, PropKind.MONUMENT, PropKind.GAZEBO, PropKind.SHADE_TREE, PropKind.WATERFALL -> true
+        else -> false
+    }
+
+    private fun horizonVisible(k: PropKind) = when (k) {
+        PropKind.HOUSE, PropKind.BARN, PropKind.SILO, PropKind.CHURCH, PropKind.STORE, PropKind.TOWER -> true
         else -> false
     }
 
@@ -115,6 +125,13 @@ internal class SceneryMesh(private val ground: Ground, private val baseH: Double
             PropKind.HAY_BALE -> bale(m, p, d)
             PropKind.MAILBOX -> mailbox(m, p, d)
             PropKind.STOP_LINE -> stopLine(m, p, d)
+            PropKind.GAZEBO -> gazebo(m, p, d, near)
+            PropKind.FLAGPOLE -> flagpole(m, p, d)
+            PropKind.LAMP_POST -> lampPost(m, p, d)
+            PropKind.SHADE_TREE -> shadeTree(m, p, d, near)
+            PropKind.BENCH -> bench(m, p, d)
+            PropKind.VIEWER -> viewer(m, p, d)
+            PropKind.WATERFALL -> waterfall(m, p, d, near)
             else -> sign(m, p, d)
         }
     }
@@ -208,8 +225,22 @@ internal class SceneryMesh(private val ground: Ground, private val baseH: Double
             val name = PixelFont.signName(p.text[0]).take(24)
             val px = min(0.09, (p.hz * 1.6) / max(1, PixelFont.width(name)))
             val bw = PixelFont.width(name) * px / 2 + 0.3
-            panel(m, p.hx + 0.04, -bw, bw, h - 1.0, h - 0.1, MeshBuilder.color(0x2a3a2a))
-            text(m, listOf(name), p.hx + 0.05, 0.0, h - 0.25, px, MeshBuilder.color(0xf0e8c8))
+            // Main-street shop fronts: the sign over the shop window, a striped awning, the sidewalk.
+            val shop = p.hx < 10 && h < 12
+            val signTop = if (shop) 3.55 else h - 0.1
+            panel(m, p.hx + 0.04, -bw, bw, signTop - 0.9, signTop, MeshBuilder.color(SIGN_BOARDS[(p.seed and 0x7fffffff) % SIGN_BOARDS.size]))
+            text(m, listOf(name), p.hx + 0.05, 0.0, signTop - 0.15, px, MeshBuilder.color(0xf0e8c8))
+            if (shop) {
+                val glass = MeshBuilder.color(0x2a3440)
+                panel(m, p.hx + 0.04, -p.hz + 0.5, -0.9, 0.5, 2.4, glass); panel(m, p.hx + 0.04, 0.9, p.hz - 0.5, 0.5, 2.4, glass)
+                val aw = AWNINGS[((p.seed ushr 3) and 0x7fffffff) % AWNINGS.size]
+                for (k in 0 until 6) {
+                    val v0 = -p.hz + k * p.hz / 3; val v1 = v0 + p.hz / 3
+                    quad(m, pt(p.hx, 2.75, v0), pt(p.hx, 2.75, v1), pt(p.hx + 1.4, 2.35, v1), pt(p.hx + 1.4, 2.35, v0), p.hx, 0.0, 0.0,
+                        MeshBuilder.color(if (k % 2 == 0) aw else 0xf0ece0))
+                }
+                box(m, p.hx + 1.7, -0.25, 0.0, 1.7, 0.33, p.hz + 0.35, MeshBuilder.color(0xb4b2aa))
+            }
         }
     }
 
@@ -647,5 +678,171 @@ internal class SceneryMesh(private val ground: Ground, private val baseH: Double
             m.twoSidedTri(rx(d, x + lx * w), ryOf(h + 3.6), rz(d, y + ly * w), rx(d, x - lx * w), ryOf(h + 3.6), rz(d, y - ly * w), rx(d, x), ryOf(h + 3.6 + w * 0.7), rz(d, y), wall)
             strip(m, d, x + lx * w, y + ly * w, h, x - lx * w, y - ly * w, h, 3.0, 3.6, wall)
         }
+    }
+
+    // --- town, overlook and falls pieces --------------------------------------------------------
+
+    /** White bandstand: a raised floor, eight posts, a railing and a pointed roof with a finial. */
+    private fun gazebo(m: MeshBuilder, p: Prop, d: ChunkData, near: Boolean) {
+        f.set(p.x, p.y, groundAt(p.x, p.y), p.heading, d.e0, d.n0)
+        val white = MeshBuilder.color(0xf6f4ee)
+        val r = p.hx
+        val floorY = 0.9
+        val ring = Array(8) { k -> val a = k * PI / 4 + PI / 8; pt(cos(a) * r, 0.0, sin(a) * r) }
+        for (k in 0 until 8) {
+            val a = ring[k]; val b = ring[(k + 1) % 8]
+            tri(m, pt(0.0, floorY, 0.0), pt(a[0], floorY, a[2]), pt(b[0], floorY, b[2]), 0.0, 0.0, 0.0, MeshBuilder.color(0xd8d4ca))
+            quad(m, pt(a[0], -0.3, a[2]), pt(b[0], -0.3, b[2]), pt(b[0], floorY, b[2]), pt(a[0], floorY, a[2]), 0.0, floorY / 2, 0.0, white)
+        }
+        val eave = p.h * 0.55
+        for (k in 0 until 8) {
+            val a = ring[k]
+            box(m, a[0] * 0.95, (floorY + eave) / 2, a[2] * 0.95, 0.1, (eave - floorY) / 2, 0.1, white)
+            if (near && k != 0) {
+                val b = ring[(k + 1) % 8]
+                m.beam(f.rx(a[0] * 0.95, a[2] * 0.95), f.ry(floorY + 0.9), f.rz(a[0] * 0.95, a[2] * 0.95),
+                    f.rx(b[0] * 0.95, b[2] * 0.95), f.ry(floorY + 0.9), f.rz(b[0] * 0.95, b[2] * 0.95), 0.06f, white)
+            }
+        }
+        val roof = MeshBuilder.color(0x3e4a44)
+        val o = 1.15
+        for (k in 0 until 8) {
+            val a = ring[k]; val b = ring[(k + 1) % 8]
+            tri(m, pt(a[0] * o, eave, a[2] * o), pt(b[0] * o, eave, b[2] * o), pt(0.0, p.h, 0.0), 0.0, eave - 1, 0.0, roof)
+            tri(m, pt(a[0] * o, eave, a[2] * o), pt(b[0] * o, eave, b[2] * o), pt(0.0, eave + 0.3, 0.0), 0.0, eave + 2, 0.0, white)
+        }
+        box(m, 0.0, p.h + 0.35, 0.0, 0.08, 0.4, 0.08, white)
+    }
+
+    private fun flagpole(m: MeshBuilder, p: Prop, d: ChunkData) {
+        val gy = groundAt(p.x, p.y)
+        val x = (p.x - d.e0).toFloat(); val z = (-(p.y - d.n0)).toFloat(); val y = (gy - baseH).toFloat()
+        m.cone(x, y, z, 0.08f, 0.04f, p.h.toFloat(), 6, MeshBuilder.color(0xe8e8e4))
+        m.blob(x, y + p.h.toFloat() + 0.1f, z, 0.12f, 0.12f, 0.12f, MeshBuilder.color(0xc8a040))
+        // The flag, stirring a little: stripes and a blue canton.
+        f.set(p.x, p.y, gy, p.heading + 0.7, d.e0, d.n0)
+        val top = p.h - 0.3; val len = 2.6; val hgt = 1.5
+        fun wave(u: Double) = 0.18 * sin(u * 2.0)
+        for (k in 0 until 7) {
+            val y0 = top - hgt + k * hgt / 7; val y1 = y0 + hgt / 7
+            val col = MeshBuilder.color(if (k % 2 == 0) 0xb22234 else 0xf4f4f0)
+            for (seg in 0 until 3) {
+                val u0 = 0.1 + seg * len / 3; val u1 = u0 + len / 3
+                val w0 = wave(u0); val w1 = wave(u1)
+                m.twoSidedTri(f.rx(u0, w0), f.ry(y0), f.rz(u0, w0), f.rx(u1, w1), f.ry(y0), f.rz(u1, w1), f.rx(u1, w1), f.ry(y1), f.rz(u1, w1), col)
+                m.twoSidedTri(f.rx(u0, w0), f.ry(y0), f.rz(u0, w0), f.rx(u1, w1), f.ry(y1), f.rz(u1, w1), f.rx(u0, w0), f.ry(y1), f.rz(u0, w0), col)
+            }
+        }
+        val blue = MeshBuilder.color(0x3c3b6e)
+        val cy0 = top - hgt * 0.54
+        val ua = 0.1; val ub = 1.15
+        for (side in doubleArrayOf(0.01, -0.01)) {
+            val wa = wave(ua) + side; val wb = wave(ub) + side
+            m.twoSidedTri(f.rx(ua, wa), f.ry(cy0), f.rz(ua, wa), f.rx(ub, wb), f.ry(cy0), f.rz(ub, wb), f.rx(ub, wb), f.ry(top), f.rz(ub, wb), blue)
+            m.twoSidedTri(f.rx(ua, wa), f.ry(cy0), f.rz(ua, wa), f.rx(ub, wb), f.ry(top), f.rz(ub, wb), f.rx(ua, wa), f.ry(top), f.rz(ua, wa), blue)
+        }
+    }
+
+    private fun lampPost(m: MeshBuilder, p: Prop, d: ChunkData) {
+        val gy = groundAt(p.x, p.y)
+        val x = (p.x - d.e0).toFloat(); val z = (-(p.y - d.n0)).toFloat(); val y = (gy - baseH).toFloat()
+        val iron = MeshBuilder.color(0x1e2224)
+        m.cone(x, y, z, 0.14f, 0.1f, 0.5f, 6, iron)
+        m.cone(x, y + 0.5f, z, 0.06f, 0.05f, p.h.toFloat() - 1.1f, 6, iron)
+        val top = y + p.h.toFloat() - 0.6f
+        m.cone(x, top, z, 0.12f, 0.22f, 0.12f, 6, iron)
+        m.cone(x, top + 0.12f, z, 0.2f, 0.2f, 0.42f, 6, MeshBuilder.color(0xf0e4b0))
+        m.cone(x, top + 0.54f, z, 0.26f, 0f, 0.3f, 6, iron)
+    }
+
+    private fun shadeTree(m: MeshBuilder, p: Prop, d: ChunkData, near: Boolean) {
+        val gy = groundAt(p.x, p.y)
+        val x = (p.x - d.e0).toFloat(); val z = (-(p.y - d.n0)).toFloat(); val y = (gy - baseH).toFloat() - 0.2f
+        val h = p.h.toFloat()
+        val t = Noise.rand(p.seed, 1, 91)
+        m.cone(x, y, z, 0.4f, 0.28f, h * 0.5f, 6, MeshBuilder.color(0x4a3a2a))
+        val r = h * 0.36f
+        if (near) {
+            val sd = (p.seed and 1023) * 0.01f
+            m.crown(x, y + h * 0.62f, z, r, h * 0.27f, r * 0.95f, leaf(t, 1.0), leaf(t, 1.15), sd)
+            m.crown(x + r * 0.4f, y + h * 0.82f, z - r * 0.3f, r * 0.7f, h * 0.18f, r * 0.7f, leaf(t, 1.05), leaf(t, 1.2), sd + 1.3f, 6)
+            m.crown(x - r * 0.45f, y + h * 0.75f, z + r * 0.35f, r * 0.62f, h * 0.17f, r * 0.62f, leaf(t, 0.95), leaf(t, 1.1), sd + 2.9f, 6)
+        } else m.blob(x, y + h * 0.66f, z, r, h * 0.3f, r, leaf(t, 1.0), (t * 3).toFloat())
+    }
+
+    private fun bench(m: MeshBuilder, p: Prop, d: ChunkData) {
+        f.set(p.x, p.y, groundAt(p.x, p.y), p.heading, d.e0, d.n0)
+        val wood = MeshBuilder.color(0x6a4a30); val iron = MeshBuilder.color(0x222222)
+        for (v in doubleArrayOf(-0.75, 0.75)) box(m, 0.0, 0.22, v, 0.22, 0.22, 0.04, iron)
+        box(m, 0.0, 0.46, 0.0, 0.24, 0.03, 0.9, wood)
+        box(m, -0.22, 0.75, 0.0, 0.03, 0.2, 0.9, wood)
+    }
+
+    private fun viewer(m: MeshBuilder, p: Prop, d: ChunkData) {
+        f.set(p.x, p.y, groundAt(p.x, p.y), p.heading, d.e0, d.n0)
+        val green = MeshBuilder.color(0x2e5a3a); val steel = MeshBuilder.color(0x6a6e70)
+        box(m, 0.0, 0.55, 0.0, 0.07, 0.55, 0.07, steel)
+        box(m, 0.0, 1.22, 0.0, 0.22, 0.14, 0.26, green)
+        for (v in doubleArrayOf(-0.1, 0.1)) box(m, 0.28, 1.25, v, 0.08, 0.05, 0.05, steel)
+    }
+
+    /**
+     * Falls: a ragged dark rock face across the brook, the water pouring white over its lip into a
+     * pool of foam, boulders round it. (The falling streaks and the spray are [FallsFx].)
+     */
+    private fun waterfall(m: MeshBuilder, p: Prop, d: ChunkData, near: Boolean) {
+        val c = cos(p.heading); val s = sin(p.heading)
+        val base = groundAt(p.x + c * 4, p.y + s * 4)
+        val top = groundAt(p.x - c * 4, p.y - s * 4)
+        val drop = max(1.0, top - base)
+        f.set(p.x, p.y, base, p.heading, d.e0, d.n0)
+        val hw = p.hz
+        // The face either side of the water: stepped ledges of grey rock, mossy on top, a little
+        // proud of the terrain's own cliff.
+        for (side in intArrayOf(-1, 1)) for (k in 0 until 4) {
+            val r = Noise.rand(p.seed, k * 2 + side, 51)
+            val v = side * (hw * 0.8 + 1.4 + k * 2.6 + r)
+            val hTop = max(1.0, drop * (1.0 - 0.16 * k) + 0.6 * r)
+            val u = -1.0 - 0.5 * k + 0.6 * Noise.rand(p.seed, k, 52)
+            // A little self-lit: spray-wet rock catching the light off the water, not a black wall in shade.
+            val col = Palette.shade(if (k == 0) 0x77746a else 0x8e8a7e, 0.9 + 0.2 * Noise.rand(p.seed, k, 53), 0.65f)
+            box(m, u, hTop / 2 - 0.4, v, 1.4, hTop / 2 + 0.4, 1.5, col)
+            // Ledges and moss part way up.
+            val steps = (hTop / 3.5).toInt()
+            for (j in 1..steps) box(m, u + 1.0, j * 3.5 - 0.15, v, 0.6, 0.2, 1.4, Palette.shade(0x6e7a4a, 0.9 + 0.2 * r))
+            box(m, u, hTop + 0.05, v, 1.45, 0.08, 1.55, Palette.shade(0x6e7a4a, 1.0))
+        }
+        // Behind the curtain: dark rock, so the water reads against it.
+        panel(m, -0.6, -hw, hw, -0.5, drop + 0.2, MeshBuilder.color(0x3a3a36))
+        // The water: strips from the lip bowing out as they fall, white and pale blue-grey.
+        val strips = max(4, (hw * 2 / 0.7).toInt())
+        val bows = doubleArrayOf(0.0, 0.25, 0.85, 1.6)
+        val ys = doubleArrayOf(drop + 0.15, drop * 0.7, drop * 0.35, 0.1)
+        for (k in 0 until strips) {
+            val v0 = -hw * 0.85 + k * hw * 1.7 / strips; val v1 = v0 + hw * 1.7 / strips
+            val r = Noise.rand(p.seed, k, 55)
+            // Partly self-lit (alpha < 1): white water stays bright even with the sun behind it.
+            val col = Palette.shade(when { r < 0.45 -> 0xf2f6f6; r < 0.8 -> 0xd8e6ea; else -> 0xb8ccd2 }, 1.0, 0.45f)
+            for (j in 0 until 3) {
+                quad(m, pt(-0.3 + bows[j], ys[j], v0), pt(-0.3 + bows[j], ys[j], v1), pt(-0.3 + bows[j + 1], ys[j + 1], v1), pt(-0.3 + bows[j + 1], ys[j + 1], v0),
+                    -3.0, drop / 2, (v0 + v1) / 2, col)
+            }
+        }
+        // The pool: dark water with a ring of foam where the falls hit it.
+        val pool = MeshBuilder.color(0x2e4a4c); val foam = Palette.shade(0xe8f0f0, 1.0, 0.5f)
+        val pr = hw + 3.0
+        for (k in 0 until 14) {
+            val a0 = k * 2 * PI / 14; val a1 = (k + 1) * 2 * PI / 14
+            tri(m, pt(3.0, 0.12, 0.0), pt(3.0 + cos(a0) * pr * 0.75, 0.12, sin(a0) * pr), pt(3.0 + cos(a1) * pr * 0.75, 0.12, sin(a1) * pr), 3.0, -1.0, 0.0, pool)
+        }
+        if (near) for (k in 0 until 10) {
+            val v = -hw * 0.9 + k * hw * 1.8 / 9
+            m.blob(f.rx(1.6 + Noise.rand(p.seed, k, 57) * 1.2, v), f.ry(0.15), f.rz(1.6, v), 0.9f, 0.25f, 0.8f, foam, k.toFloat())
+        }
+    }
+
+    private companion object {
+        val SIGN_BOARDS = intArrayOf(0x2a3a2a, 0x3a2a22, 0x1e2a3a, 0x5a1e1e, 0x2a2a2a)
+        val AWNINGS = intArrayOf(0x2e5a3a, 0x8a2a24, 0x1e3a6a, 0x6a5a2a, 0x3a3a3a)
     }
 }

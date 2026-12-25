@@ -45,6 +45,8 @@ class ChunkBuilder(private val ground: Ground, private val baseH: Double, var se
         if (level <= 2) water(d)
         if (level <= 2) roads(d)
         if (level <= 1) trees(d)
+        // Further out, only the buildings: towns and farms to pick out from an overlook.
+        else if (level <= 4) SceneryMesh(ground, baseH).build(d, d.trees, ground.scenery)
         return d
     }
 
@@ -391,7 +393,7 @@ class ChunkBuilder(private val ground: Ground, private val baseH: Double, var se
             }
         }
         canopy(d, ms)
-        SceneryMesh(ground, baseH).build(d, ms, ground.scenery) // one per chunk: chunks build on several threads
+        SceneryMesh(ground, baseH) { t, k -> leafColor(t, k) }.build(d, ms, ground.scenery) // one per chunk: chunks build on several threads
         if (detailed) {
             val b = Obstacles.Boulder()
             Obstacles.forEachBoulder(ground, d.e0, d.n0, d.e0 + d.size - 0.001, d.n0 + d.size - 0.001, b) { bo ->

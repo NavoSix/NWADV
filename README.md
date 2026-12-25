@@ -75,9 +75,21 @@ Hampshire's unmaintained Class VI roads.
   - All of this stays off Class VI roads and trails.
 - **Places worth knowing.** Only towns, villages and the notable sights get a marker on the GPS
   and a card as you ride by, and they're kept at least a mile apart:
-  - Towns and villages, with a green town-line sign on the way in and out.
-  - Summits (with a fire tower), named with their height.
-  - Waterfalls, and overlooks with the view cleared below them and a "Scenic view" sign.
+  - Towns and villages, with a green town-line sign on the way in and out, and a centre of their
+    own: a main street of shops and civic buildings (general store, diner, hardware, bank, town
+    hall, post office, library and so on) shoulder to shoulder behind a sidewalk, with awnings,
+    street lamps and shade trees; and, more often than not, a green with a white church facing
+    it and a bandstand, a war memorial or both, a flagpole and benches. Which shops, which side
+    of the road, whether there's a green and what's on it all come from the route's seed, so a
+    route's towns are always the same and no two are quite alike.
+  - Summits (with a fire tower), named with their height, and with a view.
+  - Waterfalls in sight of the road: a brook pouring 10 to 25 m over a rock ledge into a pool,
+    white water streaking down and spray rising, the trees cleared between it and the road.
+  - Overlooks with a "Scenic view" sign, a bench and a pair of coin binoculars at a low wall.
+    Each one is placed where the country lies open for miles: the land drops away below the wall
+    into a valley with a hamlet down in it (a church spire, houses, a farm), and mountains stand
+    beyond, the highest with bare rocky tops. Away from the route the country rises into ranges
+    like that everywhere. Near an overlook or a summit the air clears and you see further.
   - Now and then a big named boulder.
   The rest (churches, general stores, historical markers, covered bridges, the other erratics in
   the woods) are still there to see, just not announced. On the GPS, towns are named zoomed

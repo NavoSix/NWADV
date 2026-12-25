@@ -32,12 +32,19 @@ class GeneratedTerrain(plan: RoutePlan, progress: (Float) -> Unit = {}) : Elevat
     private val routePts: Buckets
     /** Points along every road every 25 m: x, y. */
     private val roadPts: Buckets
+    /** Points along the roads other than the route every 15 m: x, y (the overlooks' valleys keep clear of them). */
+    private val sidePts: Buckets
     /** Points along brooks and rivers every 10 m: x, y, depth, spread. */
     private val waterPts: Buckets
     /** Hollows below overlooks: x, y, radius, depth. */
     private val dipPts: Buckets
     private val maxDipReach: Double
     private val meanH: Double
+    private val vistas = plan.vistas
+    private val peaks = plan.peaks
+    /** Falls: x, y, cos(up), sin(up), height, half width. */
+    private val falls = DoubleArray(plan.falls.size * 6) { k -> val f = plan.falls[k / 6]
+        when (k % 6) { 0 -> f.x; 1 -> f.y; 2 -> kotlin.math.cos(f.up); 3 -> kotlin.math.sin(f.up); 4 -> f.height; else -> f.width / 2 } }
     private val ponds = plan.ponds
     /** Ponds by tile they touch, and the level of each (the lowest point of its shore). */
     private val pondIdx = HashMap<Long, MutableList<Int>>()
@@ -61,6 +68,9 @@ class GeneratedTerrain(plan: RoutePlan, progress: (Float) -> Unit = {}) : Elevat
         along(plan.route.xs, plan.route.ys, 25.0) { x, y -> road += x; road += y }
         for (w in plan.ways) if (w.tags["highway"] != null) along(w.xs, w.ys, 25.0) { x, y -> road += x; road += y }
         roadPts = Buckets(2, road.toDoubleArray())
+        val side = ArrayList<Double>()
+        for (w in plan.ways) if (w.tags["highway"] != null) along(w.xs, w.ys, 15.0) { x, y -> side += x; side += y }
+        sidePts = Buckets(2, side.toDoubleArray())
 
         val water = ArrayList<Double>()
         for (w in plan.ways) {
@@ -103,6 +113,27 @@ class GeneratedTerrain(plan: RoutePlan, progress: (Float) -> Unit = {}) : Elevat
         val hgt = FloatArray(S * S)
         /** Distance to the nearest road, capped at [FAR]. */
         val near = FloatArray(S * S)
+    }
+
+    /**
+     * Distance to the route (to [FAR_ROUTE]) at the corners of a [LATTICE]-metre lattice over the
+     * tile, which is all the far-off mountains need.
+     */
+    private fun routeLattice(tx: Int, ty: Int): FloatArray {
+        val n = LAT_N
+        val out = FloatArray(n * n)
+        val x0 = tx * T * CELL; val y0 = ty * T * CELL
+        for (j in 0 until n) for (i in 0 until n) {
+            val x = x0 + (i - 1) * LATTICE; val y = y0 + (j - 1) * LATTICE
+            var best = FAR_ROUTE * FAR_ROUTE
+            routePts.each(x - FAR_ROUTE, y - FAR_ROUTE, x + FAR_ROUTE, y + FAR_ROUTE) { d, o ->
+                val dx = d[o] - x; val dy = d[o + 1] - y
+                val q = dx * dx + dy * dy
+                if (q < best) best = q
+            }
+            out[j * n + i] = sqrt(best).toFloat()
+        }
+        return out
     }
 
     private val cache = object : LinkedHashMap<Long, Tile>(256, 0.75f, true) {
@@ -177,6 +208,17 @@ class GeneratedTerrain(plan: RoutePlan, progress: (Float) -> Unit = {}) : Elevat
                 if (c > carve[idx]) carve[idx] = c
             }
         }
+        val lat = routeLattice(tx, ty)
+        val lx0 = tx * T * CELL - LATTICE; val ly0 = ty * T * CELL - LATTICE
+        fun routeDist(x: Double, y: Double): Double {
+            val fx = ((x - lx0) / LATTICE).coerceIn(0.0, LAT_N - 1.001); val fy = ((y - ly0) / LATTICE).coerceIn(0.0, LAT_N - 1.001)
+            val i = fx.toInt(); val j = fy.toInt(); val ax = fx - i; val by = fy - j
+            val o = j * LAT_N + i
+            return (lat[o] * (1 - ax) + lat[o + 1] * ax) * (1 - by) + (lat[o + LAT_N] * (1 - ax) + lat[o + LAT_N + 1] * ax) * by
+        }
+        val cx = x0 + (S - 1) * CELL / 2; val cy = y0 + (S - 1) * CELL / 2
+        val myVistas = vistas.filter { hypot(it.x - cx, it.y - cy) < VISTA_REACH + 800 }
+        val myPeaks = peaks.filter { hypot(it.x - cx, it.y - cy) < it.radius * 1.6 + 800 }
         val dips = ArrayList<Int>()
         val dipData = dipPts.data
         dipPts.each(x0 - maxDipReach, y0 - maxDipReach, x1 + maxDipReach, y1 + maxDipReach) { _, o -> dips += o }
@@ -191,6 +233,42 @@ class GeneratedTerrain(plan: RoutePlan, progress: (Float) -> Unit = {}) : Elevat
             val ridge = hills * (12 + 70 * (fbm(x / 700, y / 700, seed + 2) - 0.32)) * Noise.smoothstep(25.0, 480.0, d)
             val knolls = (2 + 9 * hills) * (2 * Noise.value2(x / 170, y / 170, seed + 3) - 1) * Noise.smoothstep(15.0, 130.0, d)
             var h = base + ridge + knolls - carve[k]
+            // Mountains off in the distance, rising where the route keeps well away.
+            // (Side roads keep the grades they were given: mountains stand back from every road.)
+            val rd = minOf(routeDist(x, y), if (d < FAR - 1) RANGE_FROM + d else Double.MAX_VALUE)
+            if (rd > RANGE_FROM) {
+                val mask = 0.3 + 0.7 * Noise.smoothstep(0.3, 0.68, Noise.value2(x / 11000, y / 11000, seed + 40))
+                h += (90 + 330 * hills) * mask * ridged(x / 2600, y / 2600, seed + 41) * Noise.smoothstep(RANGE_FROM, RANGE_FULL, rd)
+            }
+            for (pk in myPeaks) {
+                val e = hypot(x - pk.x, y - pk.y) / pk.radius
+                if (e >= 1.6) continue
+                val craggy = 0.85 + 0.3 * Noise.value2(x / 400, y / 400, seed + 43)
+                h += pk.height * kotlin.math.exp(-2.6 * e * e) * craggy * Noise.smoothstep(350.0, 1300.0, rd) * Noise.smoothstep(40.0, 400.0, d)
+            }
+            // Below an overlook the land drops away into a valley, opening out from the brink.
+            for (v in myVistas) {
+                val dx = x - v.x; val dy = y - v.y
+                val r = hypot(dx, dy)
+                if (r < 30 || r > VISTA_REACH) continue
+                var a = atan2(dy, dx) - v.dir
+                while (a > Math.PI) a -= 2 * Math.PI
+                while (a < -Math.PI) a += 2 * Math.PI
+                val fan = v.halfAngle + 0.45 * Noise.smoothstep(300.0, 2500.0, r)
+                val across = 1 - Noise.smoothstep(fan * 0.7, fan + 0.3, kotlin.math.abs(a))
+                if (across <= 0) continue
+                // A brink close in (the first few tens of metres fall steeply), then the long slope down.
+                val drop = v.depth * (0.3 * Noise.smoothstep(10.0, 70.0, r) + 0.7 * Noise.smoothstep(40.0, 700.0, r)) * (1 - Noise.smoothstep(2600.0, VISTA_REACH, r))
+                // Side roads keep their grades: the valley stands back from them.
+                var ds2 = SIDE_CLEAR * SIDE_CLEAR
+                sidePts.each(x - SIDE_CLEAR, y - SIDE_CLEAR, x + SIDE_CLEAR, y + SIDE_CLEAR) { sd, so ->
+                    val q = (sd[so] - x) * (sd[so] - x) + (sd[so + 1] - y) * (sd[so + 1] - y)
+                    if (q < ds2) ds2 = q
+                }
+                val keep = Noise.smoothstep(14.0, 40.0, d) * Noise.smoothstep(40.0, SIDE_CLEAR, sqrt(ds2))
+                // Also smooth the valley floor: less ridge and knoll there.
+                h -= (drop + (ridge + knolls) * 0.6 * Noise.smoothstep(200.0, 900.0, r)) * across * keep
+            }
             for (o in dips) {
                 val e = hypot(x - dipData[o], y - dipData[o + 1]) / dipData[o + 2]
                 if (e < 3) h -= dipData[o + 3] * exp(-e * e) * Noise.smoothstep(30.0, 110.0, d)
@@ -222,7 +300,17 @@ class GeneratedTerrain(plan: RoutePlan, progress: (Float) -> Unit = {}) : Elevat
 
     // --- lookups -----------------------------------------------------------------------------
 
-    private fun fbm(x: Double, y: Double, s: Int) =
+    /** 0..1 ridged noise: sharp crests, broad valleys. */
+    private fun ridged(x: Double, y: Double, s: Int): Double {
+        var sum = 0.0; var amp = 0.6; var f = 1.0
+        for (o in 0 until 3) {
+            val n = 1 - kotlin.math.abs(2 * Noise.value2(x * f, y * f, s + o * 7) - 1)
+            sum += amp * n * n; amp *= 0.45; f *= 2.1
+        }
+        return sum / 0.957
+    }
+
+        private fun fbm(x: Double, y: Double, s: Int) =
         (Noise.value2(x, y, s) * 0.55 + Noise.value2(x * 2.03, y * 2.03, s + 11) * 0.3 + Noise.value2(x * 4.1, y * 4.1, s + 23) * 0.15)
 
     override fun height(e: Double, n: Double): Double {
@@ -238,14 +326,41 @@ class GeneratedTerrain(plan: RoutePlan, progress: (Float) -> Unit = {}) : Elevat
         val r1 = catmull(g[o - 1].toDouble(), g[o].toDouble(), g[o + 1].toDouble(), g[o + 2].toDouble(), ax); o += S
         val r2 = catmull(g[o - 1].toDouble(), g[o].toDouble(), g[o + 1].toDouble(), g[o + 2].toDouble(), ax); o += S
         val r3 = catmull(g[o - 1].toDouble(), g[o].toDouble(), g[o + 1].toDouble(), g[o + 2].toDouble(), ax)
-        val h = catmull(r0, r1, r2, r3, by)
+        var h = catmull(r0, r1, r2, r3, by)
         // Fine relief off the roads (rock and root mounds the grid is too coarse for).
         val d = nearIn(t, a, b, ax, by)
+        if (falls.isNotEmpty()) h += ledge(e, n, d)
         if (d < 10) return h
         return h + (2 * Noise.value2(e / 33, n / 33, seed + 7) - 1) * (0.35 + 0.6 * hills) * Noise.smoothstep(10.0, 70.0, d)
     }
 
-    private fun nearIn(t: Tile, a: Int, b: Int, ax: Double, by: Double): Double {
+    /**
+     * The ledge a brook falls over: the ground upstream of the falls stands [GenFalls.height]
+     * higher, behind an all-but-sheer face across the brook, then eases back down over a couple
+     * of hundred metres. Kept off the roads.
+     */
+    private fun ledge(e: Double, n: Double, roadDist: Double): Double {
+        var add = 0.0
+        var o = 0
+        while (o < falls.size) {
+            val dx = e - falls[o]; val dy = n - falls[o + 1]
+            if (kotlin.math.abs(dx) < 330 && kotlin.math.abs(dy) < 330) {
+                val u = dx * falls[o + 2] + dy * falls[o + 3]
+                val v = kotlin.math.abs(-dx * falls[o + 3] + dy * falls[o + 2])
+                val hw = falls[o + 5]
+                if (u > -3 && u < 300 && v < hw + 90) {
+                    // The face bows out a little at the brook, like real falls cut back into the rock.
+                    val face = 1.2 * (v / (hw + 6)).coerceAtMost(1.0).let { it * it }
+                    add += falls[o + 4] * Noise.smoothstep(-0.9 + face, 0.9 + face, u) * (1 - Noise.smoothstep(150.0, 300.0, u)) *
+                        (1 - Noise.smoothstep(hw + 18, hw + 90, v)) * Noise.smoothstep(16.0, 42.0, roadDist)
+                }
+            }
+            o += 6
+        }
+        return add
+    }
+
+        private fun nearIn(t: Tile, a: Int, b: Int, ax: Double, by: Double): Double {
         val o = b * S + a; val nr = t.near
         return (nr[o] * (1 - ax) + nr[o + 1] * ax) * (1 - by) + (nr[o + S] * (1 - ax) + nr[o + S + 1] * ax) * by
     }
@@ -289,6 +404,17 @@ class GeneratedTerrain(plan: RoutePlan, progress: (Float) -> Unit = {}) : Elevat
         private const val S = T + 3
         private const val MAX_TILES = 1500
         private const val BUCKET = 250.0
+        /** Lattice for the route distance the far mountains go by (m), and its corners per tile side. */
+        private const val LATTICE = 250.0
+        private const val LAT_N = 7
+        private const val FAR_ROUTE = 3400.0
+        /** Mountain ranges begin this far from the route and stand full height from [RANGE_FULL]. */
+        private const val RANGE_FROM = 700.0
+        private const val RANGE_FULL = 3200.0
+        /** How far an overlook's valley reaches (m). */
+        private const val VISTA_REACH = 4200.0
+        /** How far an overlook's valley keeps from side roads (m). */
+        private const val SIDE_CLEAR = 160.0
         private const val SIGMA = 210.0
         private const val FAR = 520.0
         /** Weight of the regional hills where the route's profile has no say. */

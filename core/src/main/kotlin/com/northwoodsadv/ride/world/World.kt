@@ -115,6 +115,11 @@ class WorldBuilder {
             for (k in PropKind.values()) scenery.props.filter { it.kind == k }.take(4).forEach { p ->
                 route.project(p.x, p.y, 0.0, Double.MAX_VALUE, o); println("  $k at route %.0f m, %.0f m off".format(o[0], o[1]))
             }
+            for (f in scenery.props.filter { it.kind == PropKind.WATERFALL }) {
+                val c = kotlin.math.cos(f.heading); val sn = kotlin.math.sin(f.heading)
+                println("  falls %.1f m planned: ground %s".format(f.h, (-12..12 step 3).joinToString(" ") { "%.1f".format(elevation.height(f.x + c * it, f.y + sn * it)) }))
+            }
+            for (l in scenery.landmarks) { route.project(l.x, l.y, 0.0, Double.MAX_VALUE, o); println("  landmark ${l.kind} ${l.name} at route %.0f m, %.0f m off".format(o[0], o[1])) }
             for (r in roads) for (h in r.heroes) println("  hero section on ${r.spec.name} at %.0f-%.0f m along it%s".format(h.s0, h.s1, if (h.hasWater) ", with a ford" else ""))
         }
 

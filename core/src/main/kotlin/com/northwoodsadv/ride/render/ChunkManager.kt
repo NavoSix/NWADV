@@ -53,6 +53,7 @@ class ChunkManager(private val builder: ChunkBuilder, threads: Int) : Disposable
     private var needed = ArrayList<Long>()
     private var frame = 0L
     private var lastSelectE = Double.NaN; private var lastSelectN = Double.NaN
+    private var lastViewDist = 0.0
     val pending get() = queued.size
     val chunkCount get() = ready.size
 
@@ -61,8 +62,8 @@ class ChunkManager(private val builder: ChunkBuilder, threads: Int) : Disposable
     /** Re-select needed chunks around the camera (east/north in world metres). */
     fun update(camE: Double, camN: Double, viewDist: Double) {
         frame++
-        if (lastSelectE.isNaN() || (camE - lastSelectE).let { it * it } + (camN - lastSelectN).let { it * it } > 64.0) {
-            lastSelectE = camE; lastSelectN = camN
+        if (lastSelectE.isNaN() || (camE - lastSelectE).let { it * it } + (camN - lastSelectN).let { it * it } > 64.0 || kotlin.math.abs(viewDist - lastViewDist) > 400) {
+            lastSelectE = camE; lastSelectN = camN; lastViewDist = viewDist
             val sel = ArrayList<Long>()
             val top = MAX_LEVEL
             val size = ChunkBuilder.BASE * (1 shl top)

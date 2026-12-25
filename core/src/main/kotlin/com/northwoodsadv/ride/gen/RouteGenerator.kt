@@ -47,6 +47,22 @@ class GenNode(val id: Long, val tags: Map<String, String>, val x: Double, val y:
 class GenDip(val x: Double, val y: Double, val radius: Double, val depth: Double)
 
 /**
+ * The view from an overlook or a summit at ([x], [y]): the land falls away [depth] metres into a
+ * valley that fans out towards [dir] (radians, east = 0), [halfAngle] either side, and rises
+ * again a few kilometres out.
+ */
+class GenVista(val x: Double, val y: Double, val dir: Double, val depth: Double, val halfAngle: Double = 0.5)
+
+/** A mountain standing off in the distance: [height] metres above the land around, [radius] at its foot. */
+class GenPeak(val x: Double, val y: Double, val height: Double, val radius: Double)
+
+/**
+ * Falls on a brook: at ([x], [y]) the stream drops [height] metres over a ledge [width] wide;
+ * [up] is the direction upstream (the ledge is on that side).
+ */
+class GenFalls(val x: Double, val y: Double, val up: Double, val height: Double, val width: Double)
+
+/**
  * A generated route laid out on the map: the line ridden, the named roads along it, the roads
  * branching off, brooks, rivers, ponds and landmarks, and the planned height of the route.
  * Cheap to make (it's what the generator screen previews); [GeneratedTerrain] turns it into
@@ -64,6 +80,9 @@ class RoutePlan(
     val dips: List<GenDip>,
     /** Where the route crosses itself: route distances of the earlier and the later pass. */
     val crossings: List<Pair<Double, Double>> = emptyList(),
+    val vistas: List<GenVista> = emptyList(),
+    val peaks: List<GenPeak> = emptyList(),
+    val falls: List<GenFalls> = emptyList(),
 ) {
     fun heightAt(s: Double): Double {
         val f = (s / RouteGenerator.STEP).coerceIn(0.0, (profile.size - 1).toDouble())
@@ -125,6 +144,9 @@ object RouteGenerator {
         val ponds = ArrayList<GenPond>()
         val nodes = ArrayList<GenNode>()
         val dips = ArrayList<GenDip>()
+        val vistas = ArrayList<GenVista>()
+        val peaks = ArrayList<GenPeak>()
+        val falls = ArrayList<GenFalls>()
         private var nextId = 1L
         fun id() = nextId++
 
@@ -700,7 +722,7 @@ object RouteGenerator {
             water()
             landmarks(profile)
             spaceMarkers(route)
-            return RoutePlan(p, route, legs, profile, ways, ponds, nodes, dips, selfX.map { it[0] * STEP to it[1] * STEP })
+            return RoutePlan(p, route, legs, profile, ways, ponds, nodes, dips, selfX.map { it[0] * STEP to it[1] * STEP }, vistas, peaks, falls)
         }
 
         /** Planned heights: grades within what each kind of road climbs, kept between valley and hilltop heights. */
@@ -921,6 +943,23 @@ object RouteGenerator {
             return Triple(xs[i], ys[i], hd[i])
         }
 
+        private val fallsSpots = ArrayList<DoubleArray>()
+
+        /** Distance on the map from (x, y) to the nearest place already marked. */
+        private fun markedNear(x: Double, y: Double): Double =
+            nodes.filter { it.tags[MARKER] == "yes" }.minOfOrNull { hypot(it.x - x, it.y - y) } ?: Double.MAX_VALUE
+
+        /** Falls at spot (x, y, upstream heading, brook width). */
+        private fun addFalls(spot: DoubleArray) {
+            val fx = spot[0]; val fy = spot[1]; val up = spot[2]
+            val height = (13 + 12 * rng.nextDouble()) * (0.75 + 0.5 * p.hills)
+            val fw = max(10.0, spot[3] * 3.0 + 5 * rng.nextDouble())
+            falls += GenFalls(fx, fy, up, height, fw)
+            nodes += GenNode(id(), mapOf("waterway" to "waterfall", "name" to names.word() + " Falls", MARKER to "yes",
+                "nwadv:height" to "%.1f".format(java.util.Locale.US, height), "nwadv:width" to "%.1f".format(java.util.Locale.US, fw),
+                "nwadv:up" to "%.4f".format(java.util.Locale.US, up)), fx, fy)
+        }
+
         /** Brooks (and the bridged river) across the route, a waterfall or two, and ponds off to the side. */
         private fun water() {
             for ((k, s) in crossings.withIndex()) {
@@ -941,12 +980,19 @@ object RouteGenerator {
                 val tags = mapOf("waterway" to if (river) "river" else "stream", "width" to "%.1f".format(java.util.Locale.US, width), "name" to name)
                 ways += GenWay(id(), tags, lx.toDoubleArray(), ly.toDoubleArray())
                 for (i in lx.indices) occupy(lx[i], ly[i], -3.0)
-                // Falls a little way upstream on a hilly route.
-                if (p.hills >= 0.3 && !river && a != null && a.first.size > 20 && rng.nextDouble() < 0.3) {
-                    val i = (a.first.size * 0.5).toInt()
-                    nodes += GenNode(id(), mapOf("waterway" to "waterfall", "name" to names.word() + " Falls", MARKER to "yes"), a.first[i], a.second[i])
+                // Falls a little way upstream on a hilly route, in sight of the road: the brook
+                // comes over a ledge between the trees.
+                if (p.hills >= 0.3 && !river && a != null) {
+                    val i = (1 until a.first.size).firstOrNull { hypot(a.first[it] - x, a.second[it] - y) >= FALLS_OFF }
+                    if (i != null && i + 3 < a.first.size && a.first.size > 12) {
+                        val spot = doubleArrayOf(a.first[i], a.second[i], atan2(a.second[i + 3] - a.second[i], a.first[i + 3] - a.first[i]), width)
+                        if (rng.nextDouble() < 0.12) addFalls(spot) else fallsSpots += spot
+                    }
                 }
             }
+            // Every hilly route has falls somewhere.
+            // (Away from the villages, so it's a sight of its own.)
+            if (falls.isEmpty() && fallsSpots.isNotEmpty()) addFalls(fallsSpots.maxBy { sp -> markedNear(sp[0], sp[1]) })
             // Ponds.
             val want = (p.water * (xs.size * STEP) / 3500).roundToInt()
             var tries = 0
@@ -978,15 +1024,33 @@ object RouteGenerator {
             if (p.hills >= 0.2) for (k in 0 until n) {
                 val i0 = (k * profile.size / n).coerceAtLeast(30); val i1 = ((k + 1) * profile.size / n).coerceAtMost(profile.size - 30)
                 if (i1 <= i0) continue
-                var best = i0
-                for (i in i0 until i1) if (profile[i] > profile[best]) best = i
-                val s = best * STEP
-                if (legs.drop(1).any { abs(it.s0 - s) < 100 }) continue
-                val (x, y, h) = at(s)
-                val side = if (rng.nextBoolean()) 1 else -1
-                val nx = -sin(h) * side; val ny = cos(h) * side
-                nodes += GenNode(id(), mapOf("tourism" to "viewpoint", "name" to names.word() + " Overlook", MARKER to "yes"), x + nx * 14, y + ny * 14)
-                dips += GenDip(x + nx * 330, y + ny * 330, 230.0, 25 + 45 * p.hills)
+                // The high points of the stretch, highest first: the first with a view out over
+                // open country (no other part of the route in it) gets the overlook.
+                val picks = ArrayList<Int>()
+                for (i in (i0 until i1).sortedByDescending { profile[it] }) {
+                    if (picks.size >= 6) break
+                    if (picks.any { abs(it - i) < 60 } || legs.drop(1).any { abs(it.s0 - i * STEP) < 100 }) continue
+                    val (px, py, _) = at(i * STEP)
+                    if (markedNear(px, py) < MARKER_GAP + 50) continue
+                    picks += i
+                }
+                var placed = false
+                for (best in picks) {
+                    val (x, y, h) = at(best * STEP)
+                    val side = if (rng.nextBoolean()) 1 else -1
+                    val dir = vista(x, y, h, side, 1.0) ?: continue
+                    overlook(x, y, dir)
+                    placed = true
+                    break
+                }
+                // Twisty country with no long view clear of the route: a smaller one, a hollow off
+                // the highest point.
+                if (!placed && picks.isNotEmpty()) {
+                    val (x, y, h) = at(picks[0] * STEP)
+                    val dir = h + (if (rng.nextBoolean()) 1 else -1) * PI / 2
+                    overlook(x, y, dir)
+                    dips += GenDip(x + cos(dir) * 330, y + sin(dir) * 330, 230.0, 25 + 45 * p.hills)
+                }
             }
             // Erratics beside the dirt roads; one in a dozen kilometres or so is one people know by name.
             val dirt = legs.filter { !it.kind.paved && it.length > 300 }
@@ -1011,16 +1075,67 @@ object RouteGenerator {
                 for (k in 0 until stretches) {
                     val i0 = max(30, k * profile.size / stretches); val i1 = min(profile.size - 30, (k + 1) * profile.size / stretches)
                     if (i1 - i0 < 70) continue
-                    var best = i0
-                    for (i in i0 until i1) if (profile[i] > profile[best]) best = i
+                    var best = -1
+                    for (i in i0 until i1) {
+                        if (best >= 0 && profile[i] <= profile[best]) continue
+                        val (px, py, _) = at(i * STEP)
+                        if (markedNear(px, py) >= MARKER_GAP + 50 || best < 0) best = i
+                    }
                     val (x, y, h) = at(best * STEP)
                     val side = if (rng.nextBoolean()) 1 else -1
                     val word = names.word()
                     val tx = x - sin(h) * side * 70; val ty = y + cos(h) * side * 70
-                    nodes += GenNode(id(), mapOf("natural" to "peak", "name" to "$word Mountain", "ele" to "%.0f".format(java.util.Locale.US, profile[best] + 12), MARKER to "yes"), tx, ty)
+                    val dir = vista(x, y, h, side, 0.7)
+                    val tags = HashMap(mapOf("natural" to "peak", "name" to "$word Mountain", "ele" to "%.0f".format(java.util.Locale.US, profile[best] + 12), MARKER to "yes"))
+                    if (dir != null) tags["nwadv:view"] = "%.4f".format(java.util.Locale.US, dir)
+                    nodes += GenNode(id(), tags, tx, ty)
                     if (p.villages >= 0.2) nodes += GenNode(id(), mapOf("man_made" to "tower", "tower:type" to "observation", "height" to "18", "name" to "$word Mountain Fire Tower"), tx, ty)
                 }
             }
+        }
+
+        private fun overlook(x: Double, y: Double, dir: Double) {
+            val tags = HashMap(mapOf("tourism" to "viewpoint", "name" to names.word() + " Overlook", MARKER to "yes"))
+            tags["nwadv:view"] = "%.4f".format(java.util.Locale.US, dir)
+            nodes += GenNode(id(), tags, x + cos(dir) * 14, y + sin(dir) * 14)
+        }
+
+        /**
+         * A view from (x, y) on the route (heading [h]): the direction, off to one side (trying
+         * [side] first), in which the country lies open for a few kilometres with no other part of
+         * the route in it. There the land falls away into a valley ([scale] of the full depth),
+         * with a hamlet down in it and mountains standing beyond. Null where there's no such view.
+         */
+        private fun vista(x: Double, y: Double, h: Double, side: Int, scale: Double): Double? {
+            var best: Double? = null; var bestScore = 0.0
+            for (sd in intArrayOf(side, -side)) for (off in doubleArrayOf(0.0, 0.35, -0.35, 0.7, -0.7)) {
+                val dir = h + sd * PI / 2 + off
+                var score = Double.MAX_VALUE
+                var r = 350.0
+                while (r <= 3400 && score > 0) {
+                    for (a in doubleArrayOf(-0.4, 0.0, 0.4)) {
+                        val c = routeClearance(x + cos(dir + a) * r, y + sin(dir + a) * r, 420.0)
+                        score = min(score, c - min(r * 0.6, 320.0))
+                    }
+                    r += 175.0
+                }
+                if (score > bestScore) { bestScore = score; best = dir }
+            }
+            val dir = best ?: return null
+            vistas += GenVista(x, y, dir, (70 + 150 * p.hills) * scale, 0.5)
+            // Mountains beyond, the biggest straight ahead.
+            val n = 2 + rng.nextInt(2)
+            for (k in 0 until n) {
+                val a = dir + if (k == 0) (rng.nextDouble() - 0.5) * 0.3 else (if (k % 2 == 1) 1 else -1) * (0.35 + 0.35 * rng.nextDouble())
+                val r = 4600 + 3200 * rng.nextDouble()
+                val px = x + cos(a) * r; val py = y + sin(a) * r
+                if (routeClearance(px, py, 1600.0) < 1500) continue
+                peaks += GenPeak(px, py, (260 + 420 * rng.nextDouble()) * (0.55 + 0.6 * p.hills) * if (k == 0) 1.15 else 0.85, 1500 + 1100 * rng.nextDouble())
+            }
+            // A hamlet in the valley: a church spire and a few houses to pick out from up here.
+            val ha = dir + (rng.nextDouble() - 0.5) * 0.35; val hr = 1500 + 800 * rng.nextDouble()
+            nodes += GenNode(id(), mapOf("place" to "hamlet", "name" to names.village()), x + cos(ha) * hr, y + sin(ha) * hr)
+            return dir
         }
 
         /**
@@ -1062,6 +1177,8 @@ object RouteGenerator {
     private fun wrap(a: Double): Double { var d = a; while (d > PI) d -= 2 * PI; while (d < -PI) d += 2 * PI; return d }
 
     private const val CELL = 100.0
+    /** How far up a brook from the road its falls are (m): close enough to see from the crossing. */
+    private const val FALLS_OFF = 48.0
     private val DEBUG = System.getProperty("nwadv.genDebug") != null
     /** Tries at laying each leg before starting the route again. */
     private const val LEG_TRIES = 8

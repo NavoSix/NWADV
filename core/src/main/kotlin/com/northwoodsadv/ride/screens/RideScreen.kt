@@ -401,12 +401,13 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
             val paints = m.paints
             m to if (paints.isEmpty()) null else paints[(k + rnd.nextInt(paints.size)) % paints.size].id
         }
-        val g = com.northwoodsadv.ride.group.GroupRide(world.route, world.ground, models, settings.groupSlot.coerceIn(0, n), tracker.along, rnd.nextLong(), settings.groupPace)
+        val g = com.northwoodsadv.ride.group.GroupRide(world.route, world.ground, models, settings.groupSlot.coerceIn(0, n), world.route.project(bike.x, bike.y)[0], rnd.nextLong(), settings.groupPace, world.ground.scenery.landmarks)
         for ((m, paint) in models) groupLooks += BikeRenderer(m.spec, m.look(com.northwoodsadv.ride.render.Detail.RIDE, paint))
         groupVoices.clear()
         for ((m, _) in models) groupVoices += com.northwoodsadv.ride.audio.RideAudio.Voice().apply { engine = m.sound }
         audio.voices = groupVoices.toList()
         autopilot.style = settings.groupPace // the demo ride keeps the group's pace
+        Gdx.app.log("group", "${g.stops.size} stops: " + g.stops.joinToString { "%s %s at %.1f mi".format(it.kind, it.name, it.along / 1609.344) })
         group = g
     }
 
@@ -549,7 +550,10 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         val msgW = ui.w - gw - u * 12f
         var my = ui.h - u * 8.5f
         if (autoRide && System.getProperty("nwadv.cleanHud") == null) { ui.text("AUTO-RIDE demo: press Auto to take over", u * 1.5f, my, Ui2.AUTO, Align.left, ui.font, msgW); my -= u * 3f }
-        group?.let { g -> ui.text("GROUP  " + RideSetupScreen.placeName(g.playerSlot, g.riders.size) + " of ${g.size}", u * 1.5f, my, Ui2.GROUP, Align.left, ui.font, msgW); my -= u * 3f }
+        group?.let { g ->
+            ui.text("GROUP  " + RideSetupScreen.placeName(g.playerSlot, g.riders.size) + " of ${g.size}", u * 1.5f, my, Ui2.GROUP, Align.left, ui.font, msgW); my -= u * 3f
+            g.notice?.let { ui.text(it, u * 1.5f, my, Color.WHITE, Align.left, ui.font, msgW); my -= u * 3f }
+        }
         if (bannerTimer > 0) banner?.let { ui.text(it, 0f, ui.h * 0.66f, Color.WHITE, Align.center, ui.big, ui.w) }
         val lm = landmark
         if (landmarkTimer > 0 && lm != null) {

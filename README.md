@@ -105,7 +105,14 @@ Hampshire's unmaintained Class VI roads.
   the Class VI as fast as it goes with a fall now and then). Everyone reads the ground ahead and
   slows for sharp ledges and water bars. At night their headlights light the road, and you hear
   each bike's own engine, louder as they come close. Bikes that touch push each other aside at
-  walking pace; closing at more than about 7 mph puts both riders down. Riders behind you who are left far behind (a fall,
+  walking pace; closing at more than about 7 mph puts both riders down.
+  When one of the club leads, they pull over at the sights and places along the way: off to the
+  side of the road, the rest of the group stopping in line behind. Once everyone is in, the stop
+  lasts a while (the HUD counts it down) and then the leader sets off again. Leisurely stops at
+  most things worth a look (views, summits, waterfalls, towns and villages), every few miles;
+  Spirited only at the best views, a dozen or more miles apart; Quick only at a scenic view, and
+  only after 35 miles or more. When you lead, stopping is up to you. Ride on past and the stop's
+  over. Riders behind you who are left far behind (a fall,
   say) are put back in their place while out of sight.
 - **Saved progress.** Close the game (or go back to the menu) part way along a route and the
   next time you open that route you pick up where you left off: the main menu shows where

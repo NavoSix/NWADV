@@ -32,6 +32,8 @@ class GroupRide(
     seed: Long = 1,
     /** How briskly the group rides. */
     val style: com.northwoodsadv.ride.physics.RidingStyle = com.northwoodsadv.ride.physics.RidingStyle.LEISURELY,
+    /** The sights and places along the way, for a computer leader to stop at. */
+    landmarks: List<com.northwoodsadv.ride.world.Landmark> = emptyList(),
 ) {
     class Rider(slot: Int, val model: BikeModel, val paint: String?, ground: Ground, route: Polyline) {
         /** Place in the line, 0 at the front; changes when someone is passed (a faller, mostly). */
@@ -77,9 +79,78 @@ class GroupRide(
         placeAround(playerAlong)
     }
 
+    // --- stops at the sights -----------------------------------------------------------------
+
+    /** Where a computer leader will pull over (none when the player leads: that's up to them). */
+    val stops: List<RideStop> = RideStops.plan(route, landmarks, style, seed) { at -> (-2..6).none { inHero(at + it * 10.0) } }
+    private val done = HashSet<RideStop>()
+    /** The stop the leader has pulled over at, or null. */
+    var atStop: RideStop? = null; private set
+    private var stopWaited = 0.0
+    /** Seconds the group has been gathered at [atStop]: it moves on once this reaches the stop's length. */
+    var stopGathered = 0.0; private set
+    private var stopReady = false
+
+    /** The next stop ahead of the leader, if the leader is one of ours. */
+    private fun nextStop(leader: Rider): RideStop? =
+        if (playerSlot == 0) null else stops.firstOrNull { it !in done && it.along > leader.along - 8 }
+
+    /** A line for the HUD about a stop: coming up, waiting for everyone, or how long until moving on. */
+    val notice: String? get() {
+        val leader = at(0) ?: return null
+        atStop?.let { st ->
+            return if (!stopReady) "Pulled over: ${st.kind.lowercase()}, ${st.name}. Waiting for everyone"
+            else "Stopped: ${st.kind.lowercase()}, ${st.name}. Moving on in %d:%02d".format(
+                (st.seconds - stopGathered).toInt().coerceAtLeast(0) / 60, (st.seconds - stopGathered).toInt().coerceAtLeast(0) % 60)
+        }
+        val st = nextStop(leader) ?: return null
+        return if (st.along - leader.along < 500) "Lead rider pulling over ahead: ${st.kind.lowercase()}, ${st.name}" else null
+    }
+
+    private fun updateStop(dt: Double) {
+        val st = atStop ?: return
+        val leader = at(0)
+        // Overtaken (the player rode on past): the stop's over.
+        if (leader == null || leader.along > st.along + 15) { endStop(st); return }
+        stopWaited += dt
+        // Everyone in, stopped, behind the leader: or they've waited long enough for stragglers.
+        val gathered = (1 until size).all { k ->
+            val sl = slotState(k) ?: return@all true
+            sl.second < 1.0 && st.along - sl.first < 40.0 + k * 30.0
+        }
+        if (gathered || stopWaited > GATHER_WAIT) stopReady = true
+        if (stopReady) stopGathered += dt
+        if (stopGathered >= st.seconds) endStop(st)
+    }
+
+    private fun endStop(st: RideStop) {
+        done += st; atStop = null; stopWaited = 0.0; stopGathered = 0.0; stopReady = false
+        log?.invoke("left the stop at ${st.name}")
+    }
+
+    /** The leader's share of a stop: slow to a halt at it, then hold there. Returns a speed cap. */
+    private fun stopCap(r: Rider, u: Double): Double {
+        if (r.slot != 0) return Double.MAX_VALUE
+        if (atStop != null) return 0.0
+        val st = nextStop(r) ?: return Double.MAX_VALUE
+        val left = st.along - r.along
+        if (left > u * u / 2.4 + 30) return Double.MAX_VALUE
+        if (left < 2.0 && u < 0.6) { atStop = st; log?.invoke("stopped at ${st.name} (${st.kind}) at %.0f".format(r.along)); return 0.0 }
+        return kotlin.math.sqrt(2 * 1.2 * max(0.0, left - 1.0))
+    }
+
+    /** Whether [r] is coming to, or stopped at, the group's stop (to pull over to the side). */
+    private fun pullingOver(r: Rider): Boolean {
+        val leader = at(0) ?: return false
+        val st = atStop ?: nextStop(leader) ?: return false
+        if (atStop == null && st.along - leader.along > 120) return false
+        return r.along in st.along - 60.0 - r.slot * 40.0..st.along + 5
+    }
+
     /** Put everyone in formation around the player at [at] (start of a ride, back to the start). */
     fun placeAround(at: Double) {
         playerAlong = at
+        atStop = null; stopWaited = 0.0; stopGathered = 0.0; stopReady = false
         for (r in riders) {
             val s = at + (playerSlot - r.slot) * START_GAP
             if (s < 0 || s > route.length) { r.joined = false; r.along = s.coerceIn(0.0, route.length); continue }
@@ -131,6 +202,7 @@ class GroupRide(
         this.player = player
         playerSpeed = player.forwardSpeed
         reorder()
+        updateStop(dt)
         // Pressure passes up the line: someone close behind, or close behind someone who is
         // being pushed, means the riders in front pick up the pace.
         for (slot in size - 2 downTo 0) {
@@ -246,6 +318,8 @@ class GroupRide(
         val stopAt = route.length - END_ROOM - r.slot * START_GAP
         val left = stopAt - r.along
         if (left < u * u / 3.0 + 40) { cap = min(cap, kotlin.math.sqrt(2 * 1.5 * max(0.0, left))); if (left < 2) mustStop = true }
+        val sc = stopCap(r, u)
+        if (sc < cap) { cap = sc; if (sc == 0.0) mustStop = true }
         if ((rough || heroNear) && !mustStop) cap = max(cap, CRAWL)
         // Once stopped, wait until there's room to get properly going rather than inching along.
         if (r.waiting && cap < RESTART) cap = 0.0
@@ -257,7 +331,12 @@ class GroupRide(
         r.pilot.pace = pace.coerceAtMost(if (rough) 1.08 else 1.3)
         // Staggered on paved roads at speed, single file on dirt and in the woods.
         val paved = kind == RoadKind.HIGHWAY || kind == RoadKind.MAJOR || kind == RoadKind.MINOR
-        r.pilot.lateral = if (paved && u > 9) (if (r.slot % 2 == 0) STAGGER else -STAGGER) else 0.0
+        r.pilot.lateral = when {
+            // Pulling over at a stop: off to the right-hand side of the road, single file.
+            pullingOver(r) -> -((ground.roads.getOrNull(gs.road)?.spec?.width ?: 4.0) / 2 - 0.9).coerceIn(0.6, 2.6)
+            paved && u > 9 -> if (r.slot % 2 == 0) STAGGER else -STAGGER
+            else -> 0.0
+        }
     }
 
     private fun inHero(s: Double): Boolean {
@@ -351,6 +430,8 @@ class GroupRide(
         /** Spacing when the group is set out at a standstill. */
         const val START_GAP = 14.0
         const val HERO_GAP = 45.0
+        /** Longest (s) a stopped leader waits for the group to gather before the stop clock starts anyway. */
+        const val GATHER_WAIT = 150.0
         /** The front rider stops this far short of the end of the route. */
         const val END_ROOM = 8.0
         /** How far ahead a rider looks for a hero section to wait at. */

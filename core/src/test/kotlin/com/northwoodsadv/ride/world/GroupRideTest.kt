@@ -35,7 +35,9 @@ class GroupRideTest {
         val models = (0 until n).map { (if (it % 2 == 0) Bikes.R1250GS else Bikes.HIMALAYAN_411) to null }
         val style = com.northwoodsadv.ride.physics.RidingStyle.valueOf(System.getenv("NWADV_PACE") ?: "LEISURELY")
         auto.style = style
-        val group = GroupRide(world.route, world.ground, models, slot, 0.0, style = style)
+        val group = GroupRide(world.route, world.ground, models, slot, 0.0, style = style, landmarks = world.ground.scenery.landmarks)
+        println("route %.1f mi, %d landmarks; %d stops planned: %s".format(world.route.length / 1609.344, world.ground.scenery.landmarks.size, group.stops.size,
+            group.stops.joinToString { "%s %s at %.1f mi".format(it.kind, it.name, it.along / 1609.344) }))
         val dt = 1 / 60.0
         var t = 0.0
         group.log = { println("  [%.0f s, player at %.0f] %s".format(t, tracker.along, it)) }

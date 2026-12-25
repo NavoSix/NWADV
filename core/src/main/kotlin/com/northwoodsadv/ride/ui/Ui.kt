@@ -101,6 +101,9 @@ class Ui : InputAdapter(), Disposable {
         return enabled && clicked(x, y, bw, bh)
     }
 
+    /** True on the frame a pointer is let go anywhere on the screen (a tap or a click). */
+    fun tapped() = releasedAt.isNotEmpty()
+
     fun clicked(x: Float, y: Float, bw: Float, bh: Float) = releasedAt.any { r ->
         r[0] in x..x + bw && r[1] in y..y + bh && r[2] in x..x + bw && r[3] in y..y + bh
     }

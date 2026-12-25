@@ -148,7 +148,10 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
     override fun render(delta: Float) {
         val dt = delta.coerceAtMost(0.05f)
         val ui = game.ui
-        if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE) || Gdx.input.isKeyJustPressed(Input.Keys.BACK)) paused = !paused
+        if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE) || Gdx.input.isKeyJustPressed(Input.Keys.BACK)) { if (viewing) endView() else paused = !paused }
+        // Development: straight into the view when there's one (desktop --view pan|wide).
+        devView?.let { m -> if (!viewing && time > 1f) viewSpot()?.let { startView(it); viewWide = m == "wide"; devView = null } }
+        if (Gdx.input.isKeyJustPressed(Input.Keys.V)) { if (viewing) endView() else viewSpot()?.let { startView(it) } }
         if (Gdx.input.isKeyJustPressed(Input.Keys.C)) cycleCamera()
         if (Gdx.input.isKeyJustPressed(Input.Keys.P)) autoRide = !autoRide
         if (Gdx.input.isKeyJustPressed(Input.Keys.L)) toggleLights()
@@ -158,7 +161,9 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         // --- simulate ---------------------------------------------------------------------
         controls.update(ui, dt)
         if (!paused) {
-            if (autoRide) {
+            // Off the bike looking around: it stays put on the brakes.
+            if (viewing) controls.input.apply { throttle = 0.0; frontBrake = 0.4; rearBrake = 0.3; steer = 0.0 }
+            else if (autoRide) {
                 autopilot.speedCap = group?.playerCap(tracker.along, bike.forwardSpeed) ?: Double.MAX_VALUE
                 autopilot.drive(bike, settings.assists, controls.input)
             }
@@ -194,8 +199,11 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         // --- 3D -----------------------------------------------------------------------------
         rebase(false)
         bikeRenderer.chassisTransform(bike, originE, originN, baseH, bikeM)
-        chase.update(dt, bike, world.ground, originE, originN, baseH, bikeM)
-        chunks.update(chase.worldE, chase.worldN, 4500.0)
+        if (viewing) { viewCamera(dt); chunks.update(bike.x, bike.y, 4500.0) }
+        else {
+            chase.update(dt, bike, world.ground, originE, originN, baseH, bikeM)
+            chunks.update(chase.worldE, chase.worldN, 4500.0)
+        }
 
         group?.let { g ->
             gps.friends.clear()
@@ -268,7 +276,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
 
         // --- HUD ----------------------------------------------------------------------------
-        if (!noHud) drawHud(dt)
+        if (viewing) drawViewHud(dt) else if (!noHud) drawHud(dt)
         ui.endFrame()
     }
 
@@ -603,7 +611,100 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
             ui.text(body, cx + u, cy + ch - u * 3.6f, Color(0.88f, 0.88f, 0.88f, a), Align.center, ui.font, cw - u * 2, true)
             if (unlockTimer <= 0) unlockedQueue.removeFirst()
         }
+        // Stopped somewhere worth a look: get off and enjoy it.
+        if (!paused) viewSpot()?.let { spot ->
+            val vw = u * 22f; val vh = u * 5f
+            if (ui.button("Enjoy the view", (ui.w - vw) / 2, ui.h * 0.45f, vw, vh, active = true)) startView(spot)
+        }
         if (paused) drawPause()
+    }
+
+    // --- enjoying the view ------------------------------------------------------------------
+
+    private var viewing = false
+    private var devView: String? = System.getProperty("nwadv.view")
+    private var viewWide = false
+    private var viewSpotNow: Landmark? = null
+    private var viewTime = 0f
+    private var exitTimer = 0f
+    private var viewYaw = 0.0
+    private val viewPos = com.badlogic.gdx.math.Vector3()
+    private val viewDir = com.badlogic.gdx.math.Vector3()
+    private var viewFov = 62f
+    private val viewPt = DoubleArray(3)
+
+    /** A sight or place close by while the bike is stopped, or null. */
+    private fun viewSpot(): Landmark? {
+        if (bike.crash != null || bike.speed > 0.6 || paused) return null
+        return world.ground.scenery.landmarks.filter { l ->
+            val reach = when (l.kind) { "Town" -> 450.0; "Village" -> 300.0; "Summit" -> 260.0; "Scenic view" -> 220.0; "Waterfall" -> 200.0; else -> 150.0 }
+            kotlin.math.hypot(l.x - bike.x, l.y - bike.y) < reach
+        }.minByOrNull { kotlin.math.hypot(it.x - bike.x, it.y - bike.y) }
+    }
+
+    private fun startView(spot: Landmark) {
+        viewing = true; viewWide = false; viewSpotNow = spot; viewTime = 0f; exitTimer = EXIT_SHOWN
+        // Face the place itself when it's off down the road; standing at it, face the open side,
+        // where the ground falls away furthest.
+        val d = kotlin.math.hypot(spot.x - bike.x, spot.y - bike.y)
+        viewYaw = if (d > 40) kotlin.math.atan2(spot.y - bike.y, spot.x - bike.x) else (0 until 16).map { it * Math.PI / 8 }.minBy { a ->
+            (1..4).sumOf { k -> world.ground.height(bike.x + kotlin.math.cos(a) * k * 120, bike.y + kotlin.math.sin(a) * k * 120, false) }
+        }
+        viewPos.set(cam.position); viewDir.set(cam.direction); viewFov = cam.fieldOfView
+    }
+
+    private fun endView() { viewing = false; chase.snap() }
+
+    /**
+     * The camera off the bike: standing beside it turning slowly round to take it all in, or
+     * (tap) a wide shot from up behind, the bike and the view beyond. Eased between the two.
+     */
+    private fun viewCamera(dt: Float) {
+        viewTime += dt
+        val g = world.ground
+        val tx: Double; val ty: Double; val th: Double; val lookYaw: Double; val pitch: Double; val fov: Float
+        if (!viewWide) {
+            // A slow turn, a full circle in about a minute, from the direction of the view.
+            lookYaw = viewYaw + viewTime * (2 * Math.PI / 60)
+            val side = bike.yaw + Math.PI / 2
+            tx = bike.x + kotlin.math.cos(side) * 1.4; ty = bike.y + kotlin.math.sin(side) * 1.4
+            th = g.height(tx, ty, false) + 1.7
+            pitch = -0.05; fov = 60f
+        } else {
+            // Up over the road back behind the bike (clear of trees there), taking in the bike,
+            // the road and the country round it.
+            val at = world.route.project(bike.x, bike.y)[0]
+            world.route.pointAt((at - 30).coerceAtLeast(0.0), viewPt)
+            tx = viewPt[0]; ty = viewPt[1]
+            th = maxOf(g.height(tx, ty, false), bike.z) + 11.0
+            lookYaw = kotlin.math.atan2(bike.y - ty, bike.x - tx)
+            pitch = -kotlin.math.atan2(th - bike.z - 1.0, kotlin.math.hypot(bike.x - tx, bike.y - ty) + 25.0); fov = 80f
+        }
+        val k = 1 - kotlin.math.exp(-dt * 2.5f)
+        headPos.set((tx - originE).toFloat(), (th - baseH).toFloat(), (-(ty - originN)).toFloat())
+        headDir.set(kotlin.math.cos(lookYaw).toFloat(), kotlin.math.tan(pitch).toFloat(), (-kotlin.math.sin(lookYaw)).toFloat()).nor()
+        viewPos.lerp(headPos, k); viewDir.lerp(headDir, k).nor()
+        viewFov += (fov - viewFov) * k
+        cam.position.set(viewPos); cam.direction.set(viewDir); cam.up.set(0f, 1f, 0f)
+        cam.fieldOfView = viewFov; cam.near = 0.25f; cam.far = 6000f
+        cam.update()
+    }
+
+    /** Just a small Exit in the corner (it fades after a few seconds; a tap brings it back) and the name. */
+    private fun drawViewHud(dt: Float) {
+        val ui = game.ui
+        val u = ui.u
+        ui.begin()
+        exitTimer -= dt
+        val bw = u * 7f; val bh = u * 3.6f
+        val bx = ui.w - bw - u * 1.5f; val by = ui.h - bh - u * 1.5f
+        if (exitTimer > 0) {
+            if (ui.button("Exit", bx, by, bw, bh)) { endView(); return }
+            val a = (exitTimer / 0.6f).coerceIn(0f, 1f)
+            viewSpotNow?.let { ui.text("${it.kind.uppercase()}  ${it.name}", u * 2f, u * 3f, Color(1f, 1f, 1f, 0.9f * a), Align.left, ui.font, ui.w * 0.7f) }
+        }
+        // A tap anywhere else swaps the turning view and the wide one, and shows Exit again.
+        if (ui.tapped() && !(exitTimer > 0 && ui.clicked(bx, by, bw, bh))) { viewWide = !viewWide; exitTimer = EXIT_SHOWN }
     }
 
     private fun drawPause() {
@@ -657,6 +758,8 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
     private object Ui2 { val AUTO = Color(0.6f, 0.9f, 1f, 1f); val GROUP = Color(1f, 0.8f, 0.45f, 1f) }
 
     private companion object {
+        /** Seconds Exit stays up after a tap. */
+        const val EXIT_SHOWN = 4f
         val GOLD = Color(0.95f, 0.72f, 0.2f, 1f)
         val HERO = Color(1f, 0.55f, 0.1f, 1f)
         val FAIL = Color(0.9f, 0.35f, 0.3f, 1f)

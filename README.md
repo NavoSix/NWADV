@@ -112,7 +112,12 @@ Hampshire's unmaintained Class VI roads.
   most things worth a look (views, summits, waterfalls, towns and villages), every few miles;
   Spirited only at the best views, a dozen or more miles apart; Quick only at a scenic view, and
   only after 35 miles or more. When you lead, stopping is up to you. Ride on past and the stop's
-  over. Riders behind you who are left far behind (a fall,
+  over.
+- **Enjoy the view.** Stop near a sight or a place (a view, summit, waterfall, town, village and
+  so on: group ride or not) and an "Enjoy the view" button comes up (V on a keyboard). The camera
+  leaves the bike and turns slowly round from beside it; tap the screen to swap to a wide shot from
+  up behind, over the bike and the country round it, and tap again to go back. A small Exit sits in
+  the corner and fades after a few seconds; a tap brings it back (Esc also leaves). Riders behind you who are left far behind (a fall,
   say) are put back in their place while out of sight.
 - **Saved progress.** Close the game (or go back to the menu) part way along a route and the
   next time you open that route you pick up where you left off: the main menu shows where

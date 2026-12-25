@@ -77,8 +77,8 @@ Hampshire's unmaintained Class VI roads.
   and a card as you ride by, and they're kept at least a mile apart:
   - Towns and villages, with a green town-line sign on the way in and out, and a centre of their
     own: a main street of shops and civic buildings (general store, diner, hardware, bank, town
-    hall, post office, library and so on) shoulder to shoulder behind a sidewalk, with awnings,
-    street lamps and shade trees; and, more often than not, a green with a white church facing
+    hall, post office, library and so on) shoulder to shoulder behind a sidewalk, with awnings
+    and street lamps; and, more often than not, a green with a white church facing
     it and a bandstand, a war memorial or both, a flagpole and benches. Which shops, which side
     of the road, whether there's a green and what's on it all come from the route's seed, so a
     route's towns are always the same and no two are quite alike.
@@ -102,7 +102,7 @@ Hampshire's unmaintained Class VI roads.
   on another, and the group ride on a third, then *Confirm and start*. The choices are
   remembered for the next ride.
 - **Group rides.** Ride with up to four computer riders from the club, on the other club
-  bikes in a mix of paints, and choose your place in the line: leading, in the middle, or the
+  bikes in a mix of paints (each in their own colour of helmet), and choose your place in the line: leading, in the middle, or the
   sweep at the back. Each rider keeps a gap that suits the speed and the going: about two
   seconds on tarmac (staggered left and right at speed), more on gravel, more again on Class VI,
   and hero sections one at a time, waiting at the bottom until the rider ahead is through.
@@ -126,11 +126,20 @@ Hampshire's unmaintained Class VI roads.
   only after 35 miles or more. When you lead, stopping is up to you. Ride on past and the stop's
   over.
 - **Enjoy the view.** Stop near a sight or a place (a view, summit, waterfall, town, village and
-  so on: group ride or not) and an "Enjoy the view" button comes up (V on a keyboard). The camera
-  leaves the bike and turns slowly round from beside it; tap the screen to swap to a wide shot from
-  up behind, over the bike and the country round it, and tap again to go back. A small Exit sits in
-  the corner and fades after a few seconds; a tap brings it back (Esc also leaves). Riders behind you who are left far behind (a fall,
-  say) are put back in their place while out of sight.
+  so on: group ride or not) and an "Enjoy the view" button comes up (V on a keyboard). Everyone
+  pulls in and parks in a line on the shoulder on the sight's side of the road, in their order in
+  the group, bikes angled in on their side stands; then they get off and stand by their bikes
+  looking at it (anyone a way off rolls in from down the road). The camera leaves the bike and
+  turns slowly round from the best spot to take it in; tap the screen to swap to a wide shot from
+  up behind the bikes looking past them at the sight (from a spot clear of trees, or up over the
+  treetops in thick woods), and tap again to go back. **Group photo** (just *Photo* riding alone)
+  fades to the group lined up for a picture: bikes side by side with the sight behind them, each
+  rider standing in front of their own bike, waving or giving a thumbs-up, and the photographer
+  placed so no lamp post, sign or tree is in the way; the flash goes off. *Back to the view*
+  returns. A small Exit sits in the corner and fades after a few seconds with the other buttons; a
+  tap brings them back (Esc also leaves). On leaving, everyone's back on their bikes on the road,
+  in their places. Riders behind you who are left far behind (a fall, say) are put back in their
+  place while out of sight.
 - **Saved progress.** Close the game (or go back to the menu) part way along a route and the
   next time you open that route you pick up where you left off: the main menu shows where
   you'll continue. *Back to start of route* in the pause menu starts it over, and finishing the

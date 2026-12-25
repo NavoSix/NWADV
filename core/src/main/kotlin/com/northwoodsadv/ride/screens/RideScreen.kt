@@ -116,6 +116,8 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
     private var group: com.northwoodsadv.ride.group.GroupRide? = null
     private val groupLooks = ArrayList<BikeRenderer>()
     private val groupVoices = ArrayList<com.northwoodsadv.ride.audio.RideAudio.Voice>()
+    /** Everyone off their bikes, standing (the player first, then the group's riders). */
+    private val figures = arrayListOf(com.northwoodsadv.ride.render.RiderFigure(HELMETS[0]))
 
     init {
         bike.reset(world.spawnX, world.spawnY, world.spawnHeading)
@@ -157,7 +159,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE) || Gdx.input.isKeyJustPressed(Input.Keys.BACK)) { if (viewing) endView() else paused = !paused }
         // Development: straight into the view when there's one (desktop --view pan|wide).
         devView?.let { m -> if (!viewing && time > 1f) (viewSpot() ?: world.ground.scenery.landmarks.minByOrNull { kotlin.math.hypot(it.x - bike.x, it.y - bike.y) }
-            ?.takeIf { kotlin.math.hypot(it.x - bike.x, it.y - bike.y) < 300 })?.let { startView(it); viewWide = m == "wide"; devView = null } }
+            ?.takeIf { kotlin.math.hypot(it.x - bike.x, it.y - bike.y) < 300 })?.let { startView(it); viewWide = m == "wide"; if (m == "photo") { photo = true; viewSnap = true }; devView = null } }
         if (Gdx.input.isKeyJustPressed(Input.Keys.V)) { if (viewing) endView() else viewSpot()?.let { startView(it) } }
         if (Gdx.input.isKeyJustPressed(Input.Keys.C)) cycleCamera()
         if (Gdx.input.isKeyJustPressed(Input.Keys.P)) autoRide = !autoRide
@@ -197,7 +199,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
                 val v = groupVoices[i]
                 val d = kotlin.math.hypot(r.bike.x - bike.x, r.bike.y - bike.y)
                 // Loud alongside, a drone at a hundred metres, gone past a few hundred.
-                v.gain = if (!r.joined || r.bike.crash != null) 0f else (6.0 / maxOf(d, 6.0) * (1 - Noise.smoothstep(250.0, 400.0, d))).toFloat() * 0.8f
+                v.gain = if (!r.joined || r.bike.crash != null || g.parked) 0f else (6.0 / maxOf(d, 6.0) * (1 - Noise.smoothstep(250.0, 400.0, d))).toFloat() * 0.8f
                 v.rpm = r.bike.rpm.toFloat(); v.throttle = r.input.throttle.toFloat(); v.speed = r.bike.speed.toFloat()
                 v.surface = com.northwoodsadv.ride.audio.SurfaceSound.of(r.bike.surfaceF, r.bike.airborne)
             }
@@ -270,8 +272,10 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         chunks.render(shader, cam, originE, originN)
         Gdx.gl.glEnable(GL20.GL_CULL_FACE)
         shader.setUniformf("u_light", bikeLight)
-        bikeRenderer.render(shader, bike, originE, originN, baseH, world.ground.height(bike.x, bike.y))
-        group?.let { g ->
+        val gat = gathering
+        if (viewing && gat != null) drawGathering(gat)
+        else bikeRenderer.render(shader, bike, originE, originN, baseH, world.ground.height(bike.x, bike.y))
+        if (!(viewing && gat != null)) group?.let { g ->
             for ((i, r) in g.riders.withIndex()) {
                 if (!r.joined) continue
                 val dx = r.bike.x - bike.x; val dy = r.bike.y - bike.y
@@ -422,7 +426,8 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
             m to if (paints.isEmpty()) null else paints[(k + rnd.nextInt(paints.size)) % paints.size].id
         }
         val g = com.northwoodsadv.ride.group.GroupRide(world.route, world.ground, models, settings.groupSlot.coerceIn(0, n), world.route.project(bike.x, bike.y)[0], rnd.nextLong(), settings.groupPace, world.ground.scenery.landmarks)
-        for ((m, paint) in models) groupLooks += BikeRenderer(m.spec, m.look(com.northwoodsadv.ride.render.Detail.RIDE, paint))
+        for ((i, mp) in models.withIndex()) groupLooks += BikeRenderer(mp.first.spec, mp.first.look(com.northwoodsadv.ride.render.Detail.RIDE, mp.second), HELMETS[(i + 1) % HELMETS.size])
+        for (i in models.indices) figures += com.northwoodsadv.ride.render.RiderFigure(HELMETS[(i + 1) % HELMETS.size])
         groupVoices.clear()
         for ((m, _) in models) groupVoices += com.northwoodsadv.ride.audio.RideAudio.Voice().apply { engine = m.sound }
         audio.voices = groupVoices.toList()
@@ -441,7 +446,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
     private fun setGroupLights() {
         othCol.fill(0f)
         val g = group
-        if (g != null && day.darkness > 0.05f) {
+        if (g != null && day.darkness > 0.05f && !g.parked) {
             var k = 0
             for ((i, r) in g.riders.withIndex().sortedBy { (_, r) -> (r.bike.x - bike.x).let { it * it } + (r.bike.y - bike.y).let { it * it } }) {
                 if (k == 4) break
@@ -665,9 +670,121 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
             (1..4).sumOf { k -> world.ground.height(bike.x + kotlin.math.cos(a) * k * 120, bike.y + kotlin.math.sin(a) * k * 120, false) }
         }
         viewPos.set(cam.position); viewDir.set(cam.direction); viewFov = cam.fieldOfView
+        // Everyone pulls in and parks in a line on the shoulder, and gets off.
+        photo = false; photoSwitch = -1f
+        val riders = group?.riders?.filter { it.joined && it.bike.crash == null && kotlin.math.hypot(it.bike.x - bike.x, it.bike.y - bike.y) < 600 }.orEmpty()
+        gatherRiders = riders.map { group!!.riders.indexOf(it) }
+        val g = com.northwoodsadv.ride.group.Gathering(world.route, world.ground, spot,
+            listOf(doubleArrayOf(bike.x, bike.y, bike.yaw)) + riders.map { doubleArrayOf(it.bike.x, it.bike.y, it.bike.yaw) },
+            listOf(group?.playerSlot ?: 0) + riders.map { it.slot })
+        gathering = g
+        Gdx.app.log("view", g.debug)
+        group?.park()
+        // The bike itself goes where it's parked (drawn rolling in there).
+        val pk = g.parkBikes[0]
+        bike.reset(pk.x, pk.y, pk.yaw)
+        wideCamera(g)
     }
 
-    private fun endView() { viewing = false; chase.snap() }
+    private fun endView() {
+        viewing = false
+        // Back on: the group re-forms on the road around you.
+        if (gathering != null) group?.unpark(world.route.project(bike.x, bike.y)[0])
+        gathering = null; photo = false
+        chase.snap()
+    }
+
+    // --- parked up, and the group photo --------------------------------------------------------
+
+    private var gathering: com.northwoodsadv.ride.group.Gathering? = null
+    /** Which of the group's riders are in [gathering] (after the player), by index in the group. */
+    private var gatherRiders: List<Int> = emptyList()
+    private var photo = false
+    /** Seconds into the fade through black to or from the photo (-1: not fading). */
+    private var photoSwitch = -1f
+    private var photoTime = 0f
+    /** Put the view camera straight where it's going next frame (behind the fade). */
+    private var viewSnap = false
+    private val gatherM = Matrix4()
+    private val wideAt = DoubleArray(2)
+    private var wideHigh = false
+
+    /** Up behind the bike, away from the sight, where trees don't block the view of it. */
+    private fun wideCamera(g: com.northwoodsadv.ride.group.Gathering) {
+        val ax = bike.x; val ay = bike.y
+        val dirF = kotlin.math.atan2(g.focusY - ay, g.focusX - ax)
+        val t = com.northwoodsadv.ride.world.Obstacles.Tree()
+        var best = Double.MAX_VALUE
+        for (back in doubleArrayOf(WIDE_BACK, WIDE_BACK * 0.75, WIDE_BACK * 1.3)) for (off in doubleArrayOf(0.0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4)) {
+            val cx = ax - kotlin.math.cos(dirF + off) * back; val cy = ay - kotlin.math.sin(dirF + off) * back
+            var cost = kotlin.math.abs(off) * 1.5 + kotlin.math.abs(back - WIDE_BACK) * 0.05
+            // A tree crown round the camera, or between it and the bikes, gets in the way.
+            // (Along the way to the bikes, and on towards the sight.)
+            val fd = kotlin.math.hypot(g.focusX - ax, g.focusY - ay).coerceAtLeast(1e-6)
+            val aimX = ax + (g.focusX - ax) * minOf(fd, 30.0) / fd; val aimY = ay + (g.focusY - ay) * minOf(fd, 30.0) / fd
+            for (k in 0..9) {
+                val f = (k % 5) / 5.0 * 0.8
+                val ex = if (k < 5) ax else aimX; val ey = if (k < 5) ay else aimY
+                val px = cx + (ex - cx) * f; val py = cy + (ey - cy) * f
+                // (Trees by a road lean out over it, so count them wider.)
+                com.northwoodsadv.ride.world.Obstacles.forEachTree(world.ground, px - 14, py - 14, px + 14, py + 14, t) { tr ->
+                    val reach = 2.0 + tr.height * if (world.ground.roadClearance(tr.x, tr.y) < 12) 0.6 else 0.32
+                    if (kotlin.math.hypot(tr.x - px, tr.y - py) < reach) cost += if (k == 0 || k == 5) 4.0 else 1.0
+                }
+                if (world.ground.scenery.solidAt(px, py, 4.0) != null) cost += 2.0
+                // Under the trees closing over the road.
+                world.ground.sample(px, py, lightSample, false)
+                world.ground.roads.getOrNull(lightSample.road)?.let { rd ->
+                    if (kotlin.math.abs(lightSample.lateral) < rd.halfWidth + 10) cost += 3.0 * com.northwoodsadv.ride.world.Canopy.tunnel(rd, lightSample.along)
+                }
+            }
+            if (cost < best) { best = cost; wideAt[0] = cx; wideAt[1] = cy }
+        }
+        // In the woods there's no clear spot down low: up over the treetops instead.
+        wideHigh = best > 3.0
+        Gdx.app.log("view", "wide camera %.1f m from the bike, cost %.1f%s".format(kotlin.math.hypot(wideAt[0] - ax, wideAt[1] - ay), best, if (wideHigh) ", up over the trees" else ""))
+    }
+
+    /** Each bike rolling in to park, then on its stand with its rider beside it; or the photo line-up. */
+    private fun drawGathering(g: com.northwoodsadv.ride.group.Gathering) {
+        for (i in 0 until g.size) {
+            val look = if (i == 0) bikeRenderer else groupLooks[gatherRiders[i - 1]]
+            val fig = if (i == 0) figures[0] else figures[gatherRiders[i - 1] + 1]
+            if (photo) {
+                val b = g.photoBikes[i]; val r = g.photoRiders[i]
+                drawParked(look, b.x, b.y, b.yaw, false)
+                drawFigure(fig, r.x, r.y, r.yaw, if (i == 0) com.northwoodsadv.ride.render.RiderFigure.Pose.THUMBS else PHOTO_POSES[(i - 1) % PHOTO_POSES.size])
+                continue
+            }
+            val t = ((viewTime - 0.3f - 0.45f * i) / PARK_TIME).coerceIn(0f, 1f).toDouble()
+            val e = t * t * (3 - 2 * t)
+            val a = g.startBikes[i]; val b = g.parkBikes[i]
+            if (t < 1) {
+                // Rolling in, rider aboard.
+                val yaw = com.northwoodsadv.ride.group.Gathering.lerpAngle(a.yaw, b.yaw, kotlin.math.min(1.0, e * 1.3))
+                drawParked(look, a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, yaw, true)
+            } else {
+                drawParked(look, b.x, b.y, b.yaw, false)
+                val r = g.parkRiders[i]
+                drawFigure(fig, r.x, r.y, r.yaw, com.northwoodsadv.ride.render.RiderFigure.Pose.STAND)
+            }
+        }
+    }
+
+    private fun drawParked(look: BikeRenderer, x: Double, y: Double, yaw: Double, ridden: Boolean) {
+        val gnd = world.ground
+        val cy = kotlin.math.cos(yaw); val sy = kotlin.math.sin(yaw)
+        val pitch = kotlin.math.atan((gnd.height(x + cy * 0.7, y + sy * 0.7) - gnd.height(x - cy * 0.7, y - sy * 0.7)) / 1.4)
+        gatherM.idt().translate((x - originE).toFloat(), (gnd.height(x, y) - baseH).toFloat(), (-(y - originN)).toFloat())
+            .rotateRad(0f, 1f, 0f, yaw.toFloat()).rotateRad(0f, 0f, 1f, pitch.toFloat())
+        // On the side stand: leaning a little to the left, bars turned left.
+        if (!ridden) gatherM.rotateRad(1f, 0f, 0f, -STAND_LEAN)
+        look.renderPose(shader, gatherM, if (ridden) BikeRenderer.Pose.SEATED else BikeRenderer.Pose.NO_RIDER, if (ridden) 0f else STAND_STEER)
+    }
+
+    private fun drawFigure(fig: com.northwoodsadv.ride.render.RiderFigure, x: Double, y: Double, yaw: Double, pose: com.northwoodsadv.ride.render.RiderFigure.Pose) {
+        fig.render(shader, (x - originE).toFloat(), (world.ground.height(x, y) - baseH).toFloat(), (-(y - originN)).toFloat(), yaw.toFloat(), pose)
+    }
 
     /**
      * The camera off the bike: standing beside it turning slowly round to take it all in, or
@@ -677,7 +794,13 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         viewTime += dt
         val g = world.ground
         val tx: Double; val ty: Double; val th: Double; val lookYaw: Double; val pitch: Double; val fov: Float
-        if (!viewWide) {
+        val gat = gathering
+        if (photo && gat != null) {
+            // The photographer, the group lined up in front of the sight.
+            val c = gat.camera
+            tx = c[0]; ty = c[1]; th = g.height(tx, ty, false) + c[2]
+            lookYaw = c[3]; pitch = c[4]; fov = c[5].toFloat()
+        } else if (!viewWide) {
             // A slow turn, a full circle in about a minute, from the direction of the view.
             lookYaw = viewYaw + if (holdPan) 0.0 else viewTime * (2 * Math.PI / 60)
             val spot = viewSpotNow
@@ -699,16 +822,25 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
             th = g.height(tx, ty, false) + 1.7
             pitch = -0.05; fov = 60f
         } else {
-            // Up over the road back behind the bike (clear of trees there), taking in the bike,
-            // the road and the country round it.
-            val at = world.route.project(bike.x, bike.y)[0]
-            world.route.pointAt((at - 30).coerceAtLeast(0.0), viewPt)
-            tx = viewPt[0]; ty = viewPt[1]
-            th = maxOf(g.height(tx, ty, false), bike.z) + 11.0
-            lookYaw = kotlin.math.atan2(bike.y - ty, bike.x - tx)
-            pitch = -kotlin.math.atan2(th - bike.z - 1.0, kotlin.math.hypot(bike.x - tx, bike.y - ty) + 25.0); fov = 80f
+            // Up behind the bikes, looking past them at the sight (the place picked clear of trees).
+            if (gat != null) { tx = wideAt[0]; ty = wideAt[1] }
+            else {
+                val at = world.route.project(bike.x, bike.y)[0]
+                world.route.pointAt((at - 30).coerceAtLeast(0.0), viewPt)
+                tx = viewPt[0]; ty = viewPt[1]
+            }
+            val gb = g.height(bike.x, bike.y, false)
+            th = maxOf(g.height(tx, ty, false), gb) + if (gat != null && wideHigh) 26.0 else 8.5
+            // Aimed a little past the bikes towards the sight, so both are in the picture.
+            val fx = gat?.focusX ?: bike.x; val fy = gat?.focusY ?: bike.y
+            val fd = kotlin.math.hypot(fx - bike.x, fy - bike.y).coerceAtLeast(1e-6)
+            val reach = minOf(fd, 30.0) / fd
+            lookYaw = kotlin.math.atan2(bike.y + (fy - bike.y) * reach - ty, bike.x + (fx - bike.x) * reach - tx)
+            // Down enough to have the bikes in the lower part of the frame, the sight beyond.
+            pitch = -kotlin.math.atan2(th - gb - 1.0, kotlin.math.hypot(bike.x - tx, bike.y - ty) + 30.0); fov = 75f
         }
-        val k = 1 - kotlin.math.exp(-dt * 2.5f)
+        val k = if (viewSnap) 1f else 1 - kotlin.math.exp(-dt * 2.5f)
+        viewSnap = false
         headPos.set((tx - originE).toFloat(), (th - baseH).toFloat(), (-(ty - originN)).toFloat())
         headDir.set(kotlin.math.cos(lookYaw).toFloat(), kotlin.math.tan(pitch).toFloat(), (-kotlin.math.sin(lookYaw)).toFloat()).nor()
         viewPos.lerp(headPos, k); viewDir.lerp(headDir, k).nor()
@@ -726,13 +858,36 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         exitTimer -= dt
         val bw = u * 7f; val bh = u * 3.6f
         val bx = ui.w - bw - u * 1.5f; val by = ui.h - bh - u * 1.5f
+        // The photo button, along the bottom.
+        val pw = u * 20f; val ph = u * 4.4f
+        val px = (ui.w - pw) / 2; val py = u * 2.5f
+        val canPhoto = gathering != null && photoSwitch < 0
         if (exitTimer > 0) {
             if (ui.button("Exit", bx, by, bw, bh)) { endView(); return }
             val a = (exitTimer / 0.6f).coerceIn(0f, 1f)
-            viewSpotNow?.let { ui.text("${it.kind.uppercase()}  ${it.name}", u * 2f, u * 3f, Color(1f, 1f, 1f, 0.9f * a), Align.left, ui.font, ui.w * 0.7f) }
+            if (!photo) viewSpotNow?.let { ui.text("${it.kind.uppercase()}  ${it.name}", u * 2f, u * 3f, Color(1f, 1f, 1f, 0.9f * a), Align.left, ui.font, ui.w * 0.7f) }
+            if (canPhoto) {
+                val label = if (photo) "Back to the view" else if (gatherRiders.isEmpty()) "Photo" else "Group photo"
+                if (ui.button(label, px, py, pw, ph)) { photoSwitch = 0f; exitTimer = EXIT_SHOWN }
+            }
         }
-        // A tap anywhere else swaps the turning view and the wide one, and shows Exit again.
-        if (ui.tapped() && !(exitTimer > 0 && ui.clicked(bx, by, bw, bh))) { viewWide = !viewWide; exitTimer = EXIT_SHOWN }
+        // Through black to the line-up (or back), then the camera's flash.
+        if (photoSwitch >= 0) {
+            val was = photoSwitch
+            photoSwitch += dt
+            if (was < PHOTO_FADE && photoSwitch >= PHOTO_FADE) { photo = !photo; photoTime = 0f; viewSnap = true }
+            val a = if (photoSwitch < PHOTO_FADE) photoSwitch / PHOTO_FADE else 1f - (photoSwitch - PHOTO_FADE) / PHOTO_FADE
+            ui.rect(0f, 0f, ui.w, ui.h, Color(0f, 0f, 0f, a.coerceIn(0f, 1f)))
+            if (photoSwitch >= PHOTO_FADE * 2) photoSwitch = -1f
+        }
+        if (photo) {
+            photoTime += dt
+            val f = 1f - (photoTime - 1.6f) / 0.35f
+            if (photoTime > 1.6f && f > 0) ui.rect(0f, 0f, ui.w, ui.h, Color(1f, 1f, 1f, f * 0.85f))
+        }
+        // A tap anywhere else swaps the turning view and the wide one (not in the photo), and shows the buttons again.
+        val onButton = exitTimer > 0 && (ui.clicked(bx, by, bw, bh) || (canPhoto && ui.clicked(px, py, pw, ph)))
+        if (ui.tapped() && !onButton) { if (!photo) viewWide = !viewWide; exitTimer = EXIT_SHOWN }
     }
 
     private fun drawPause() {
@@ -779,6 +934,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         saveRide()
         chunks.dispose(); shader.dispose(); bikeRenderer.dispose(); audio.dispose()
         groupLooks.forEach { it.dispose() }
+        figures.forEach { it.dispose() }
         skyShader.dispose(); skyQuad.dispose(); wake.dispose(); fallsFx.dispose()
         navTex?.dispose(); navBatch.dispose()
     }
@@ -788,6 +944,18 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
     private companion object {
         /** Seconds Exit stays up after a tap. */
         const val EXIT_SHOWN = 4f
+        /** Seconds for a bike to roll in and park. */
+        const val PARK_TIME = 3.2f
+        const val PHOTO_FADE = 0.35f
+        /** Side stand: lean (radians, to the left) and bars turned. */
+        const val STAND_LEAN = 0.16f
+        const val STAND_STEER = 0.35f
+        /** Up behind the bike for the wide shot (m). */
+        const val WIDE_BACK = 19.0
+        /** Helmets: the player's, then the group's riders'. */
+        val HELMETS = intArrayOf(0xf0f0f0, 0xb8322a, 0x1c1c1c, 0x2c5aa0, 0xe08a1e)
+        val PHOTO_POSES = listOf(com.northwoodsadv.ride.render.RiderFigure.Pose.WAVE, com.northwoodsadv.ride.render.RiderFigure.Pose.STAND,
+            com.northwoodsadv.ride.render.RiderFigure.Pose.WAVE, com.northwoodsadv.ride.render.RiderFigure.Pose.THUMBS)
         val GOLD = Color(0.95f, 0.72f, 0.2f, 1f)
         val HERO = Color(1f, 0.55f, 0.1f, 1f)
         val FAIL = Color(0.9f, 0.35f, 0.3f, 1f)

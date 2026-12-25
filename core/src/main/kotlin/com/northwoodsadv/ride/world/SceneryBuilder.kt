@@ -936,6 +936,8 @@ class SceneryBuilder(
                 val tx = g[0] + fx * cos(t) * (greenDeep - 3) + lx * sin(t) * (greenLen - 3)
                 val ty = g[1] + fy * cos(t) * (greenDeep - 3) + ly * sin(t) * (greenLen - 3)
                 val th = 13.0 + 7 * rnd.nextDouble()
+                // Crowns (about 0.36 of the height across) stay clear of the street.
+                if (ground.roadClearance(tx, ty) < th * 0.36 + 1.5) continue
                 props += Prop(PropKind.SHADE_TREE, tx, ty, rnd.nextDouble() * PI, 0.45, 0.45, th, seed + 10 + k)
                 if (k % 2 == 0) props += Prop(PropKind.BENCH, tx - fx * 2.2, ty - fy * 2.2, g[2], 0.3, 0.9, 0.9, seed + 20 + k)
             }
@@ -978,14 +980,14 @@ class SceneryBuilder(
                 claim(c[0], c[1], deep + 0.5, w + 0.3, c[2])
             }
         }
-        // Street lamps at the curb, and a few trees along it.
+        // Street lamps at the curb (no trees there: their crowns would hang out over the street).
         for (side in intArrayOf(1, -1)) {
             var a = s - half + 6
             var k = 0
             while (a < s + half) {
                 val c = spot(a, side, edge + 1.0)
                 if (!nearJunction(c[0], c[1], 10.0) && ground.roadClearance(c[0], c[1]) > 0.6)
-                    props += Prop(if (k % 3 == 2 && big) PropKind.SHADE_TREE else PropKind.LAMP_POST, c[0], c[1], c[2], 0.3, 0.3, if (k % 3 == 2 && big) 12.0 else 4.2, seed + 300 + k)
+                    props += Prop(PropKind.LAMP_POST, c[0], c[1], c[2], 0.3, 0.3, 4.2, seed + 300 + k)
                 a += 26.0; k++
             }
         }

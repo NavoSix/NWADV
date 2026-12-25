@@ -21,7 +21,7 @@ import kotlin.math.sqrt
  * space: +X forward, +Y up, +Z to the rider's right, origin on the ground below the centre of
  * mass at static sag.
  */
-class BikeRenderer(private val spec: BikeSpec, val look: BikeLook = GenericTwinLook()) : Disposable {
+class BikeRenderer(private val spec: BikeSpec, val look: BikeLook = GenericTwinLook(), private val helmetColor: Int = 0xf0f0f0) : Disposable {
     private val chassisSeated: Mesh
     private val chassisStanding: Mesh
     private val chassisNoLegs: Mesh
@@ -128,7 +128,7 @@ class BikeRenderer(private val spec: BikeSpec, val look: BikeLook = GenericTwinL
     /** Rider in hi-vis jacket, fitted to the bike's seat, pegs and bars. */
     private fun rider(m: MeshBuilder, standing: Boolean, legs: Boolean) {
         val jacket = MeshBuilder.color(0xd8d23a); val pants = MeshBuilder.color(0x30343a); val boot = MeshBuilder.color(0x141414)
-        val helmet = MeshBuilder.color(0xf0f0f0)
+        val helmet = MeshBuilder.color(helmetColor)
         val px = fit.pegX; val py = fit.pegY
         val hx = fit.handX; val hy = fit.handY; val hz = fit.handZ
         if (standing) {

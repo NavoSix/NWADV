@@ -22,7 +22,7 @@ class DesktopPlatform(touch: Boolean = false) : Platform {
  * The screenshot options are for automated visual checks. Development extras: --no-hud,
  * --start-at <route m>, --start-road-at [<road>:]<m>, --dev-streams <route m,...>,
  * --bike <id>, --paint <id>, --unlock-all, --garage, --garage-paints-open, --generator, --dump-scenery,
- * --group <riders>[:<your place>], --view pan|wide (straight into Enjoy the view), --start-turn <degrees>, --clean-hud (no route title or load notes), --hour <time of day>.
+ * --group <riders>[:<your place>], --view pan|wide|front|photo (straight into Enjoy the view, or its group photo), --start-turn <degrees>, --clean-hud (no route title or load notes), --hour <time of day>.
  */
 fun main(args: Array<String>) {
     var route: RouteParams? = null

@@ -197,10 +197,34 @@ class GroupRide(
         }
     }
 
+    /** Everyone has parked and got off (Enjoy the view): nobody moves until [unpark]. */
+    var parked = false; private set
+
+    fun park() { parked = true }
+
+    /**
+     * Back on the bikes after a stop to look around: the stop there (if any) is done with, and
+     * everyone is set back on the road in their places around the player at [at], stopped.
+     */
+    fun unpark(at: Double) {
+        if (!parked) return
+        parked = false
+        atStop?.let { endStop(it) }
+        stops.filter { abs(it.along - at) < 400 }.forEach { done += it }
+        playerAlong = at
+        for (r in riders) {
+            if (!r.joined) continue
+            val s = at + (playerSlot - r.slot) * START_GAP
+            if (s < 0 || s > route.length) { r.joined = false; r.along = s.coerceIn(0.0, route.length); continue }
+            putOnRoute(r, s)
+        }
+    }
+
     fun update(dt: Double, player: Motorcycle, playerAlong: Double) {
         this.playerAlong = playerAlong
         this.player = player
         playerSpeed = player.forwardSpeed
+        if (parked) return
         reorder()
         updateStop(dt)
         // Pressure passes up the line: someone close behind, or close behind someone who is

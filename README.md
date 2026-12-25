@@ -89,7 +89,7 @@ Hampshire's unmaintained Class VI roads.
   control, gears, walking pace) on one tab and the conditions (season, start time, time speed)
   on another, and the group ride on a third, then *Confirm and start*. The choices are
   remembered for the next ride.
-- **Group rides (test).** Ride with up to four computer riders from the club, on the other club
+- **Group rides.** Ride with up to four computer riders from the club, on the other club
   bikes in a mix of paints, and choose your place in the line: leading, in the middle, or the
   sweep at the back. Each rider keeps a gap that suits the speed and the going: about two
   seconds on tarmac (staggered left and right at speed), more on gravel, more again on Class VI,

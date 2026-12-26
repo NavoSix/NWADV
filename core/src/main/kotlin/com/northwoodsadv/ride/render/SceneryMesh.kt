@@ -104,7 +104,8 @@ internal class SceneryMesh(private val ground: Ground, private val baseH: Double
 
     private fun farVisible(k: PropKind) = when (k) {
         PropKind.HOUSE, PropKind.BARN, PropKind.SILO, PropKind.SHED, PropKind.CHURCH, PropKind.STORE,
-        PropKind.ERRATIC, PropKind.TOWER, PropKind.MONUMENT, PropKind.GAZEBO, PropKind.SHADE_TREE, PropKind.WATERFALL -> true
+        PropKind.ERRATIC, PropKind.TOWER, PropKind.MONUMENT, PropKind.GAZEBO, PropKind.SHADE_TREE, PropKind.WATERFALL,
+        PropKind.FUEL_CANOPY, PropKind.FUEL_LOT, PropKind.FUEL_SIGN -> true
         else -> false
     }
 
@@ -132,6 +133,10 @@ internal class SceneryMesh(private val ground: Ground, private val baseH: Double
             PropKind.BENCH -> bench(m, p, d)
             PropKind.VIEWER -> viewer(m, p, d)
             PropKind.WATERFALL -> waterfall(m, p, d, near)
+            PropKind.FUEL_LOT -> fuelLot(m, p, d)
+            PropKind.FUEL_CANOPY -> fuelCanopy(m, p, d, near)
+            PropKind.FUEL_PUMP -> fuelPump(m, p, d)
+            PropKind.FUEL_SIGN -> fuelSign(m, p, d)
             else -> sign(m, p, d)
         }
     }
@@ -841,7 +846,86 @@ internal class SceneryMesh(private val ground: Ground, private val baseH: Double
         }
     }
 
+    // --- gas stations ---------------------------------------------------------------------------
+
+    private fun brand(p: Prop) = FUEL_BRANDS[((p.seed ushr 2) and 0x7fffffff) % FUEL_BRANDS.size]
+
+    /** The forecourt: tarmac laid over the ground, with the pump island's painted bays. */
+    private fun fuelLot(m: MeshBuilder, p: Prop, d: ChunkData) {
+        f.set(p.x, p.y, groundAt(p.x, p.y), p.heading, d.e0, d.n0)
+        val nu = 5; val nv = 8
+        fun y(u: Double, v: Double) = groundAt(p.x + u * f.c - v * f.s, p.y + u * f.s + v * f.c) - f.gy + 0.07
+        for (i in 0 until nu) for (j in 0 until nv) {
+            val u0 = -p.hx + 2 * p.hx * i / nu; val u1 = -p.hx + 2 * p.hx * (i + 1) / nu
+            val v0 = -p.hz + 2 * p.hz * j / nv; val v1 = -p.hz + 2 * p.hz * (j + 1) / nv
+            val col = MeshBuilder.color(if ((i + j) % 2 == 0) 0x4e5054 else 0x515357)
+            quad(m, pt(u0, y(u0, v0), v0), pt(u1, y(u1, v0), v0), pt(u1, y(u1, v1), v1), pt(u0, y(u0, v1), v1), (u0 + u1) / 2, y(u0, v0) - 1, (v0 + v1) / 2, col)
+        }
+        // Parking lines in front of the store.
+        val paint = MeshBuilder.color(0xe8e8e0)
+        for (k in -3..3) { val v = k * 2.8; quad(m, pt(-p.hx + 0.3, y(-p.hx, v) + 0.01, v - 0.06), pt(-p.hx + 4.8, y(-p.hx + 4.8, v) + 0.01, v - 0.06),
+            pt(-p.hx + 4.8, y(-p.hx + 4.8, v) + 0.01, v + 0.06), pt(-p.hx + 0.3, y(-p.hx, v) + 0.01, v + 0.06), -p.hx + 2.5, y(-p.hx, v) - 1, v, paint) }
+    }
+
+    /** The canopy over the pump island: posts, a white roof with a coloured band and the name, lights under it. */
+    private fun fuelCanopy(m: MeshBuilder, p: Prop, d: ChunkData, near: Boolean) {
+        f.set(p.x, p.y, groundAt(p.x, p.y), p.heading, d.e0, d.n0)
+        val (band, _) = brand(p)
+        val h = p.h
+        val post = MeshBuilder.color(0xd8d8d4)
+        for (u in doubleArrayOf(-p.hx + 1.0, p.hx - 1.0)) for (v in doubleArrayOf(-p.hz + 1.5, p.hz - 1.5)) box(m, u, h / 2, v, 0.16, h / 2, 0.16, post)
+        box(m, 0.0, h + 0.3, 0.0, p.hx, 0.3, p.hz, MeshBuilder.color(0xf2f2f0))
+        box(m, 0.0, h + 0.3, 0.0, p.hx + 0.04, 0.2, p.hz + 0.04, MeshBuilder.color(band))
+        // The island: a concrete curb the pumps stand on.
+        box(m, 0.0, 0.1, 0.0, 0.7, 0.12, 6.2, MeshBuilder.color(0xb8b4aa))
+        if (!near) return
+        // Lights under the roof, lit day and night.
+        val lamp = Palette.shade(0xfff8e8, 1.0, 0.25f)
+        for (u in doubleArrayOf(-2.0, 2.0)) for (v in doubleArrayOf(-6.0, -2.0, 2.0, 6.0)) box(m, u, h - 0.02, v, 0.5, 0.03, 0.5, lamp)
+        if (p.text.isNotEmpty()) {
+            val name = PixelFont.signName(p.text[0]).take(22)
+            val px = min(0.07, (p.hz * 1.7) / max(1, PixelFont.width(name)))
+            for (back in listOf(false, true)) {
+                if (back) f.set(p.x, p.y, f.gy, p.heading + PI, d.e0, d.n0)
+                text(m, listOf(name), p.hx + 0.06, 0.0, h + 0.3 + PixelFont.H * px / 2, px, MeshBuilder.color(0xffffff))
+            }
+        }
+    }
+
+    private fun fuelPump(m: MeshBuilder, p: Prop, d: ChunkData) {
+        f.set(p.x, p.y, groundAt(p.x, p.y), p.heading, d.e0, d.n0)
+        val (band, _) = brand(p)
+        box(m, 0.0, 0.95, 0.0, 0.3, 0.75, 0.5, MeshBuilder.color(0xeeeeea))
+        box(m, 0.0, 1.8, 0.0, 0.32, 0.12, 0.52, MeshBuilder.color(band))
+        for (u in doubleArrayOf(0.31, -0.31)) {
+            panel(m, if (u > 0) u + 0.01 else u - 0.01, -0.25, 0.25, 1.25, 1.5, Palette.shade(0x2a3a30, 1.0, 0.6f), u < 0)
+            // Nozzle holstered on the side, hose looping down.
+            box(m, u * 1.05, 1.0, 0.42, 0.04, 0.12, 0.05, MeshBuilder.color(0x202020))
+        }
+    }
+
+    /** The tall roadside sign: the name and the price of regular, in both directions. */
+    private fun fuelSign(m: MeshBuilder, p: Prop, d: ChunkData) {
+        val heading = p.heading + PI / 2 // faces along the road
+        f.set(p.x, p.y, groundAt(p.x, p.y), heading, d.e0, d.n0)
+        val (band, _) = brand(p)
+        box(m, 0.0, p.h / 2, 0.0, 0.1, p.h / 2, 0.1, MeshBuilder.color(0x606468))
+        val top = p.h + 0.4
+        box(m, 0.0, top - 0.6, 0.0, 0.12, 0.6, p.hz, MeshBuilder.color(band))
+        box(m, 0.0, top - 1.75, 0.0, 0.1, 0.5, p.hz * 0.9, MeshBuilder.color(0xf4f4f0))
+        val name = PixelFont.signName(p.text.getOrElse(0) { "GAS" }).split(' ').take(2).joinToString(" ").take(12)
+        val price = p.text.getOrElse(1) { "" }
+        for (back in listOf(false, true)) {
+            f.set(p.x, p.y, f.gy, heading + if (back) PI else 0.0, d.e0, d.n0)
+            val px = min(0.06, (p.hz * 1.8) / max(1, PixelFont.width(name)))
+            text(m, listOf(name), 0.13, 0.0, top - 0.6 + PixelFont.H * px / 2, px, MeshBuilder.color(0xffffff))
+            text(m, listOf("REG $price"), 0.11, 0.0, top - 1.45, 0.075, Palette.shade(0xd02a1a, 1.0, 0.7f))
+        }
+    }
+
     private companion object {
+        /** Gas station colours: the canopy band and sign, and a second colour. */
+        val FUEL_BRANDS = listOf(0x1f6e3a to 0xf2c200, 0xc8281e to 0xf0f0f0, 0x1c4f9c to 0xe8402a, 0xe8781e to 0x2a2a2a, 0x2a7a8a to 0xf0e0a0)
         val SIGN_BOARDS = intArrayOf(0x2a3a2a, 0x3a2a22, 0x1e2a3a, 0x5a1e1e, 0x2a2a2a)
         val AWNINGS = intArrayOf(0x2e5a3a, 0x8a2a24, 0x1e3a6a, 0x6a5a2a, 0x3a3a3a)
     }

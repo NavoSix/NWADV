@@ -13,8 +13,8 @@ import com.northwoodsadv.ride.physics.SteerMode
 import com.northwoodsadv.ride.render.Season
 
 /**
- * Between choosing a route and riding it: the riding assists and the conditions (season, time of
- * day, how fast it passes) on two tabs, then *Confirm and start*. Choices are remembered for
+ * Between choosing a route and riding it: the play mode (free ride or Adventure), the riding
+ * assists, the conditions (season, time of day, how fast it passes) and the group on tabs, then *Confirm and start*. Choices are remembered for
  * the next ride.
  */
 class RideSetupScreen(
@@ -23,8 +23,8 @@ class RideSetupScreen(
     /** Where Back goes: the menu, or the generator the route came from. */
     private val back: () -> Unit = { game.toMenu() },
 ) : ScreenAdapter() {
-    private enum class Tab(val label: String) { ASSISTS("Riding assists"), CONDITIONS("Conditions"), GROUP("Group ride") }
-    private var tab = Tab.ASSISTS
+    private enum class Tab(val label: String) { MODE("Mode"), ASSISTS("Riding assists"), CONDITIONS("Conditions"), GROUP("Group ride") }
+    private var tab = Tab.MODE
 
     override fun render(delta: Float) {
         Gdx.gl.glClearColor(0.07f, 0.1f, 0.08f, 1f)
@@ -62,6 +62,15 @@ class RideSetupScreen(
             if (col == 2) { col = 0; sy -= sh + u * 0.8f }
         }
         when (tab) {
+            Tab.MODE -> {
+                toggle("Play mode", if (s.adventure) "Adventure mode" else "Free ride") { s.adventure = !s.adventure }
+                val tank = "%s tank".format(if (s.imperial) "%.1f gal".format(bike.spec.fuelTankL / com.northwoodsadv.ride.physics.Fuel.US_GALLON) else "%.0f L".format(bike.spec.fuelTankL))
+                val note = if (!s.adventure) "Free ride: just ride. No fuel to watch."
+                    else "Adventure mode: ${bike.shortDisplayName} sets off with a full $tank and burns fuel like the real bike, " +
+                        "more at high revs, wide open throttle and high speed. Gas stations are on paved roads near towns: pull up at the pumps " +
+                        "and fill up. Run dry and you'll have to call a clubmate to bring a can."
+                ui.text(note, x0, sy - u * 1.5f, Color.LIGHT_GRAY, Align.left, ui.font, w, true)
+            }
             Tab.ASSISTS -> {
                 val a = s.assists
                 toggle("Difficulty", s.difficulty.label) { s.difficulty = Difficulty.entries[(s.difficulty.ordinal + 1) % Difficulty.entries.size] }

@@ -475,6 +475,14 @@ class ChunkBuilder(private val ground: Ground, private val baseH: Double, var se
         }
     }
 
+    /** Gas stations' forecourts: tarmac, so no weeds. */
+    private val forecourts by lazy { ground.scenery.props.filter { it.kind == com.northwoodsadv.ride.world.PropKind.FUEL_LOT } }
+    private fun onForecourt(e: Double, n: Double) = forecourts.any { l ->
+        val dx = e - l.x; val dy = n - l.y
+        val u = dx * kotlin.math.cos(l.heading) + dy * kotlin.math.sin(l.heading); val v = -dx * kotlin.math.sin(l.heading) + dy * kotlin.math.cos(l.heading)
+        kotlin.math.abs(u) < l.hx + 1.5 && kotlin.math.abs(v) < l.hz + 1.5
+    }
+
     /** Tufts of grass and weeds along the road edges, close up only. */
     private fun roadsideGrass(d: ChunkData, ms: MeshSet) {
         if (d.level != 0) return
@@ -502,7 +510,7 @@ class ChunkBuilder(private val ground: Ground, private val baseH: Double, var se
                         val e = p[0] + lx * lat; val n = p[1] + ly * lat
                         if (e < d.e0 || e >= d.e0 + d.size || n < d.n0 || n >= d.n0 + d.size) continue
                         ground.sample(e, n, gs, true, obstacles = false)
-                        if (gs.onRoad || gs.cutFace > 0.3 || !gs.waterLevel.isNaN()) continue
+                        if (gs.onRoad || gs.cutFace > 0.3 || !gs.waterLevel.isNaN() || onForecourt(e, n)) continue
                         if (gs.surface != com.northwoodsadv.ride.world.Surface.GRASS && gs.surface != com.northwoodsadv.ride.world.Surface.FOREST &&
                             gs.surface != com.northwoodsadv.ride.world.Surface.DIRT && gs.surface != com.northwoodsadv.ride.world.Surface.GRAVEL_PACKED) continue
                         val hgt = (0.2 + 0.35 * r).toFloat()

@@ -76,6 +76,14 @@ class Motorcycle(val spec: BikeSpec, private val ground: Ground) {
     var tanAlphaR = 0.0; private set
     private var shiftCut = 0.0; private var shiftCooldown = 0.0
     private var throttleSmoothed = 0.0
+    /** 0: fuelled; up to 1, starved of fuel (the engine misfires that fraction of the time; 1: dead). */
+    var fuelStarve = 0.0
+    /** The engine's torque at the crank last step (N m; negative on the overrun) and how far it was opened (0..1). */
+    var engineTorqueOut = 0.0; private set
+    var engineOpen = 0.0; private set
+    /** Whether the engine was burning fuel last step (not cut on the overrun at the limiter, not starved). */
+    var engineFired = true; private set
+    private var time = 0.0
     /** Electronic aids: fraction of throttle / front brake currently allowed (1 = no intervention). */
     var tcFactor = 1.0; private set
     private var tcTrim = 1.0
@@ -165,6 +173,7 @@ class Motorcycle(val spec: BikeSpec, private val ground: Ground) {
 
     /** Advance by [dt] seconds (internally sub-stepped). */
     fun update(dt: Double, input: RiderInput, assists: Assists) {
+        time += dt
         if (crash != null) { crashedUpdate(dt); return }
         var remaining = min(dt, 0.1)
         while (remaining > 1e-9) {
@@ -351,11 +360,16 @@ class Motorcycle(val spec: BikeSpec, private val ground: Ground) {
         val k = 1 + 2.5 * (1 - Noise.smoothstep(spec.idleRpm, spec.redlineRpm * 0.5, rpmNow))
         val thrMap = 1 - Math.pow(1 - thr.coerceIn(0.0, 1.0), k)
         val thrE = idleOpen + thrMap * (1 - idleOpen)
-        var engT = if (rpmNow >= spec.redlineRpm) -spec.engineDrag(rpmNow)
+        // Short of fuel the engine coughs (none at all: it's dead, and only drags).
+        val fed = if (fuelStarve <= 0) 1.0 else if (fuelStarve >= 1) 0.0 else if (Noise.value2(time * 7.0, 0.5, 77) < fuelStarve) 0.0 else 1.0
+        engineOpen = thrE
+        var engT = if (rpmNow >= spec.redlineRpm || fed == 0.0) -spec.engineDrag(rpmNow)
         else thrE * spec.engineTorque(rpmNow) - (1 - thrE) * spec.engineDrag(rpmNow)
+        engineFired = fed > 0 && rpmNow < spec.redlineRpm
         // Idle governor (only with the clutch slipping / in neutral; lugging the engine below idle
         // in gear makes the auto clutch let go instead).
-        if (rpmNow < spec.idleRpm && !clutchLocked) engT = max(engT, (spec.idleRpm - rpmNow) * 0.15)
+        if (rpmNow < spec.idleRpm && !clutchLocked && fuelStarve < 1) engT = max(engT, (spec.idleRpm - rpmNow) * 0.15)
+        engineTorqueOut = engT
 
         var brakeR = if (paddling) 0.0 else input.rearBrake.coerceIn(0.0, 1.0) * spec.rearBrakeMax
         if (a.absRear && brakeR > 0 && abs(uR) > 1.5) {
@@ -458,7 +472,7 @@ class Motorcycle(val spec: BikeSpec, private val ground: Ground) {
 
         // Buddy push (easy mode): stuck with the throttle open, a riding buddy shoves you free.
         if (a.stability >= 0.5 && throttleSmoothed > 0.25 && abs(u) < 0.6) stuckTime += dt else if (abs(u) > 1.8 || throttleSmoothed < 0.15) stuckTime = 0.0
-        buddyPush = stuckTime > 1.2
+        buddyPush = stuckTime > 1.2 && fuelStarve < 1 // (not out of fuel: that needs a can, not a shove)
         if (buddyPush) { fx += 0.4 * m * G * cy; fy += 0.4 * m * G * sy }
 
         // ---- integrate planar motion ---------------------------------------------------
@@ -650,7 +664,8 @@ class Motorcycle(val spec: BikeSpec, private val ground: Ground) {
         else if (a.autoShift) {
             // Shift points scale with the engine's rev range (a single revs out far lower).
             val red = spec.redlineRpm
-            val upAt = red * (0.48 + 0.44 * throttleSmoothed)
+            // Short-shifting at a light throttle, as a rider cruising does (and easy on fuel).
+            val upAt = red * (0.40 + 0.52 * throttleSmoothed)
             if (rpmNow > upAt && gear < spec.gearRatios.size && tcFactor > 0.9) want = 1
             else if (rpmNow < red * (0.27 + 0.17 * throttleSmoothed) && gear > 1 && throttleSmoothed > 0.3) want = -1
             else if (rpmNow < max(red * 0.23, spec.idleRpm * 1.45) && gear > 1) want = -1

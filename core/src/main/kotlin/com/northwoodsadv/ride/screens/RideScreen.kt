@@ -61,6 +61,20 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         lookDownSeated = bikeRenderer.lookDownSeated; lookDownStanding = bikeRenderer.lookDownStanding }
     private val gps = GpsUnit(world, tracker, settings)
     private val dash = Dashboard(settings)
+
+    // --- Adventure mode: fuel ---------------------------------------------------------------
+    private val adventure = settings.adventure
+    /** The tank (Adventure mode only). */
+    private val fuel: com.northwoodsadv.ride.physics.Fuel? = if (adventure) com.northwoodsadv.ride.physics.Fuel(spec) else null
+    private val fuelGauge = com.northwoodsadv.ride.hud.FuelGauge(settings)
+    /** Gas stations and where each is along the route. */
+    private val stations = world.ground.scenery.fuelStops.map { f ->
+        val o = DoubleArray(2); world.route.project(f.x, f.y, 0.0, Double.MAX_VALUE, o); f to o[0]
+    }
+    private var fuelLastX = 0.0; private var fuelLastY = 0.0
+    /** Filling up: the station, litres put in so far. */
+    private var filling: com.northwoodsadv.ride.world.FuelStop? = null
+    private var filled = 0.0
     private val bikeM = Matrix4()
     private val audio = com.northwoodsadv.ride.audio.RideAudio().apply { engine = model.sound }
     private var originE = 0.0; private var originN = 0.0
@@ -125,6 +139,15 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         System.getProperty("nwadv.startAt")?.toDoubleOrNull()?.let { at ->
             val p = DoubleArray(3); world.route.pointAt(at, p); bike.reset(p[0], p[1], p[2])
         }
+        // ... or at the pumps of a gas station ("fuel" or "fuel:<n>"), and with so much in the tank.
+        System.getProperty("nwadv.startAt")?.takeIf { it.startsWith("fuel") }?.let { a ->
+            val parts = a.split(":")
+            val st = stations.getOrNull(parts.getOrNull(1)?.toIntOrNull() ?: 0)
+            val back = parts.getOrNull(2)?.toDoubleOrNull()
+            if (st != null && back == null) bike.reset(st.first.x, st.first.y, st.first.heading)
+            else if (st != null) { val p = DoubleArray(3); world.route.pointAt(st.second - back!!, p); bike.reset(p[0], p[1], p[2]) }
+        }
+        System.getProperty("nwadv.fuel")?.toDoubleOrNull()?.let { l -> fuel?.litres = l }
         // ... or along a road: "<metres>" on the first road, or "<road>:<metres>".
         System.getProperty("nwadv.startRoadAt")?.split(":")?.let { parts ->
             val road = if (parts.size > 1) parts[0].toIntOrNull() ?: 0 else 0
@@ -177,6 +200,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
                 autopilot.drive(bike, settings.assists, controls.input)
             }
             bike.update(dt.toDouble(), controls.input, settings.assists)
+            updateFuel(dt.toDouble())
             tracker.update(bike.x, bike.y, dt.toDouble())
             group?.update(dt.toDouble(), bike, tracker.along)
             gps.recordCrumb(bike.x, bike.y)
@@ -194,6 +218,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         audio.slip = maxOf(bike.slipF, bike.slipR).toFloat()
         audio.surface = com.northwoodsadv.ride.audio.SurfaceSound.of(bike.surfaceF, bike.airborne)
         audio.muted = paused
+        audio.firing = bike.engineFired
         group?.let { g ->
             for ((i, r) in g.riders.withIndex()) {
                 val v = groupVoices[i]
@@ -296,6 +321,65 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         ui.endFrame()
     }
 
+    // --- Adventure mode: fuel ---------------------------------------------------------------
+
+    private fun updateFuel(dt: Double) {
+        val f = fuel ?: return
+        val moved = kotlin.math.hypot(bike.x - fuelLastX, bike.y - fuelLastY)
+        fuelLastX = bike.x; fuelLastY = bike.y
+        f.update(dt, bike, if (moved < 50) moved else 0.0) // (not a reset's jump)
+        val st = filling ?: return
+        // Filling: the pump runs about 8 litres a minute, sped up with the day.
+        if (bike.speed > 0.8 || kotlin.math.hypot(bike.x - st.x, bike.y - st.y) > FILL_REACH) { endFill(); return }
+        val add = minOf(f.capacity - f.litres, FILL_RATE * dt)
+        f.litres += add; filled += add
+        if (f.litres >= f.capacity - 1e-6) endFill()
+    }
+
+    /** The gas station whose pumps the bike is stopped at, if any. */
+    private fun atPumps(): com.northwoodsadv.ride.world.FuelStop? {
+        if (bike.speed > 0.8 || bike.crash != null || viewing) return null
+        return stations.firstOrNull { (st, _) -> kotlin.math.hypot(bike.x - st.x, bike.y - st.y) < FILL_REACH }?.first
+    }
+
+    /** Distance (m) along the route to the next gas station ahead, or null. */
+    private fun nextStation(): Double? = stations.map { it.second - tracker.along }.filter { it > -20 }.minOrNull()?.coerceAtLeast(0.0)
+
+    private fun endFill() {
+        val st = filling ?: return
+        filling = null
+        if (filled < 0.05) return
+        val gal = filled / com.northwoodsadv.ride.physics.Fuel.US_GALLON
+        banner = "%s at %s: %s".format(fuelGauge.volume(filled), st.name, "$%.2f".format(java.util.Locale.US, gal * st.price))
+        bannerTimer = 4.0
+        filled = 0.0
+    }
+
+    /** A clubmate rides out with a can: a gallon in the tank, and some time gone by waiting. */
+    private fun callForFuel(f: com.northwoodsadv.ride.physics.Fuel) {
+        f.litres += CAN_LITRES
+        day.hours = (day.hours + CAN_WAIT_HOURS) % 24.0
+        banner = "A clubmate brought a can: ${fuelGauge.volume(CAN_LITRES)} (%d min later)".format((CAN_WAIT_HOURS * 60).toInt())
+        bannerTimer = 4.5
+    }
+
+    private fun drawFuelActions(f: com.northwoodsadv.ride.physics.Fuel) {
+        val ui = game.ui; val u = ui.u
+        val bw = u * 22f; val bh = u * 5f
+        val y = ui.h * 0.45f - bh - u * 1.2f
+        val st = atPumps()
+        if (filling != null) {
+            val label = "Filling: " + fuelGauge.volume(filled) + " ($%.2f)".format(java.util.Locale.US, filled / com.northwoodsadv.ride.physics.Fuel.US_GALLON * (filling?.price ?: 0.0))
+            if (ui.button(label, (ui.w - bw) / 2, y, bw, bh, active = true)) endFill()
+        } else if (st != null && f.litres < f.capacity - 0.2) {
+            val price = if (settings.imperial) "$%.2f/gal".format(java.util.Locale.US, st.price)
+                else "$%.2f/L".format(java.util.Locale.US, st.price / com.northwoodsadv.ride.physics.Fuel.US_GALLON)
+            if (ui.button("Fill up  $price", (ui.w - bw) / 2, y, bw, bh, active = true)) { filling = st; filled = 0.0 }
+        } else if (f.empty && bike.speed < 0.5 && bike.crash == null) {
+            if (ui.button("Call a clubmate for fuel", (ui.w - bw) / 2, y, bw, bh, active = true)) callForFuel(f)
+        }
+    }
+
     // --- saving where the rider left off ---------------------------------------------------
 
     private var saveTimer = 0.0
@@ -310,6 +394,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         bike.odometer = save.odometer
         tracker.resumeAt(save.along)
         if (!save.hours.isNaN()) day.hours = save.hours
+        if (!save.fuel.isNaN()) fuel?.litres = save.fuel
         safeX = x; safeY = y; safeHeading = save.heading
         resumed = true
     }
@@ -319,7 +404,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         val key = game.routeKey ?: return
         if (tracker.finished) { settings.setRideSave(key, null); return }
         settings.setRideSave(key, com.northwoodsadv.ride.RideSave(world.proj.lat(safeY), world.proj.lon(safeX), safeHeading,
-            tracker.along, bike.odometer, game.routeHash, day.hours))
+            tracker.along, bike.odometer, game.routeHash, day.hours, fuel?.litres ?: Double.NaN))
         saveTimer = 0.0
     }
 
@@ -550,6 +635,13 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         val clock = day.clock(settings.imperial)
         if (gpsOnBike) dash.draw(ui, bike, settings.assists, ui.w - u * 27.5f, ui.h - u * 10.7f, clock, settings.headlights)
         else dash.draw(ui, bike, settings.assists, if (game.platform.isTouchDevice) ui.w / 2 - u * 6f else ui.w / 2, u * 1.2f, clock, settings.headlights)
+        fuel?.let { f ->
+            // Above the dash and the clock's tab on top of it (or below the dash up in the helmet view).
+            val dashH = u * 1.6f + (ui.lineHeight() + u * 0.3f) * 2 + u * 0.6f + u * 0.3f + ui.lineHeight() + u * 0.6f
+            val gh = fuelGauge.height(ui)
+            if (gpsOnBike) fuelGauge.draw(ui, f, ui.w - u * 27.5f, ui.h - u * 10.7f - gh - u * 0.4f, nextStation(), time)
+            else fuelGauge.draw(ui, f, if (game.platform.isTouchDevice) ui.w / 2 - u * 6f else ui.w / 2, u * 1.2f + dashH + u * 0.4f, nextStation(), time)
+        }
         controls.draw(ui)
 
         // Buttons along the top left.
@@ -585,7 +677,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
             // A plaque-style card: what it is, and its name.
             val a = minOf(1f, landmarkTimer.toFloat() / 0.6f, (5f - landmarkTimer.toFloat()) / 0.4f).coerceIn(0f, 1f)
             val cw = minOf(ui.w * 0.5f, u * 46f); val ch = u * 6.4f
-            val cx = (ui.w - cw) / 2; val cy = ui.h * 0.27f
+            val cx = (ui.w - cw) / 2; val cy = ui.h * 0.27f + if (fuel != null) fuelGauge.height(ui) + u * 0.4f else 0f
             ui.rect(cx, cy, cw, ch, Color(0.12f, 0.24f, 0.16f, 0.85f * a))
             ui.rect(cx + u * 0.35f, cy + u * 0.35f, cw - u * 0.7f, ch - u * 0.7f, Color(0.85f, 0.8f, 0.6f, 0.25f * a))
             ui.text(lm.kind.uppercase(), cx, cy + ch - u * 0.9f, Color(0.9f, 0.85f, 0.6f, a), Align.center, ui.font, cw)
@@ -633,6 +725,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
             val vw = u * 22f; val vh = u * 5f
             if (ui.button("Enjoy the view", (ui.w - vw) / 2, ui.h * 0.45f, vw, vh, active = true)) startView(spot)
         }
+        if (!paused) fuel?.let { f -> drawFuelActions(f) }
         if (paused) drawPause()
     }
 
@@ -904,6 +997,7 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
         y -= bh + u
         if (ui.button("Back to start of route", x, y, bw, bh)) {
             bike.reset(world.spawnX, world.spawnY, world.spawnHeading); tracker.resumeAt(0.0); chase.snap(); paused = false
+            fuel?.let { it.litres = it.capacity }
             safeX = world.spawnX; safeY = world.spawnY; safeHeading = world.spawnHeading
             clearRideSave()
             group?.placeAround(0.0)
@@ -920,6 +1014,10 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
                 settings.groupSlot = g.playerSlot; settings.save()
             }
             y -= bh + u
+        }
+        fuel?.let { f ->
+            if (f.onReserve && ui.button("Call a clubmate for fuel", x, y, bw, bh)) { callForFuel(f); paused = false }
+            if (f.onReserve) y -= bh + u
         }
         if (ui.button("Main menu", x, y, bw, bh)) game.toMenu()
         y -= bh + u * 2
@@ -942,6 +1040,13 @@ class RideScreen(private val game: NwadvGame, private val world: World) : Screen
     private object Ui2 { val AUTO = Color(0.6f, 0.9f, 1f, 1f); val GROUP = Color(1f, 0.8f, 0.45f, 1f) }
 
     private companion object {
+        /** Within this (m) of the pumps you can fill up. */
+        const val FILL_REACH = 7.0
+        /** Litres a second from the pump (a real one gives about 8 a minute; this is quicker to wait for). */
+        const val FILL_RATE = 1.2
+        /** A clubmate's can: litres, and the wait for them to ride out with it (hours). */
+        const val CAN_LITRES = 3.785411784
+        const val CAN_WAIT_HOURS = 40.0 / 60.0
         /** Seconds Exit stays up after a tap. */
         const val EXIT_SHOWN = 4f
         /** Seconds for a bike to roll in and park. */

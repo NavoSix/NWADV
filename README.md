@@ -210,6 +210,34 @@ Hampshire's unmaintained Class VI roads.
   landing, and drowning the bike in deep water. After a crash, or any time from the pause
   menu with **Reset position**, you're put back on the route a few metres behind.
 
+## Adventure mode
+
+Choose the play mode on the **Mode** tab of the ride setup: **Free ride** (just ride), or
+**Adventure mode**, which turns on features that make a long route a real trip. Adventure mode
+is being built one feature at a time; so far it has:
+
+- **Fuel.** Each bike has its real tank (Himalayan 15 L / 4.0 gal with 3 L reserve, GS 20 L /
+  5.3 gal with 4 L reserve) and burns fuel like the real one. Consumption comes from the
+  engine itself: the power it makes plus what it loses to its own friction and pumping, which
+  grows with its size and revs, at an efficiency set so that a steady cruise in top gear uses the
+  bike's real figure (Himalayan 3.4 L/100 km, about 69 mpg, at 50 mph; GS 4.75 L/100 km, about
+  50 mpg, at 56 mph). So it's thirstier revved hard, flat out (the mixture runs rich wide open)
+  and at high speed, nearly nothing on a closed throttle (fuel cut on the overrun), and a big
+  engine burns more idling. Near empty the engine coughs, then dies; the bike rolls to a stop.
+- **Fuel gauge** above the dash: E to F, amber on reserve and flashing red nearly dry, with
+  what's in the tank, the range at your recent consumption and how far to the next gas station
+  on the route.
+- **Gas stations** on paved roads near towns: every town on a paved road has one, some villages
+  do, and a long ride never goes more than about 75 miles without one where there's a paved road
+  to put it on (never on gravel or Class VI). Each is a canopy over a pump island, a store with
+  its name and a tall sign with the price of regular; names are invented ("Birchwell Gas &
+  Grocery", "Granite State Fuel"). They're on the GPS as orange squares.
+- **Filling up.** Stop at the pumps and press **Fill up** (it shows the price a gallon, or a
+  litre in metric); a notice then says how much went in and what it cost.
+- **Running dry.** Out of fuel (or on reserve, from the pause menu), **Call a clubmate for
+  fuel**: they bring a gallon in a can, and 40 minutes go by on the clock.
+- What's in the tank is saved with your place on the route.
+
 ## Bikes
 
 Pick a bike in the **Garage** (main menu, *Bike*). Each one has its own physics, engine sound
@@ -229,7 +257,8 @@ bikes are added one at a time in `core/src/main/kotlin/.../bikes/Bikes.kt`.
     remembered for each bike. Only riding the Himalayan itself counts (not auto-ride). Each
     bike's paints are earned only on that bike; see them all under **Achievements**.
   - 411 cc air/oil-cooled single (24 hp at 6,500 rpm, 32 N m at 4,000-4,500), 5-speed.
-  - 207 kg with the accessories.
+  - 207 kg with the accessories; 15 L tank (3 L reserve), about 3.4 L/100 km (69 mpg) at
+    50 mph.
   - 21"/17" spoked wheels on knobbies, 200/180 mm travel, 26.5 deg rake.
   - The engine sound is the real bike: Donovan recorded it holding idle, 1,900, 2,850, 4,000
     and 4,800 rpm. The game plays one recorded firing cycle per firing, blended between the two
@@ -245,7 +274,8 @@ bikes are added one at a time in `core/src/main/kotlin/.../bikes/Bikes.kt`.
   - Silver pannier frames with dry bags on the rack and the aluminium tool box in the left
     frame, black side covers filling out the space under the seat, Telelever front, single-sided Paralever
     with the shaft on the left, cross-spoked 19"/17" wheels on knobbies.
-  - 1,254 cc ShiftCam boxer (136 hp, 143 N m), 6-speed, about 265 kg as set up; 0-100 km/h in
+  - 1,254 cc ShiftCam boxer (136 hp, 143 N m), 6-speed, about 265 kg as set up, 20 L tank
+    (4 L reserve), about 4.75 L/100 km (50 mpg) at 56 mph; 0-100 km/h in
     about 4.5 s with a 90 kg rider. A synthesised boxer note until Franco records the real one.
   - Three more paint schemes to earn on the GS, kept secret until earned like the Himalayan's:
     Triple Black, Adventure Racing Red and the 40 Years GS Edition (Austin yellow and black).
@@ -331,8 +361,10 @@ nwadv-android*). To build locally you need JDK 17+ and the Android SDK:
 Desktop development flags include `--sampler` (ride the Northwoods Sampler), `--seed <n>` with
 `--miles`, `--pavement`, `--classvi`, `--hills`, `--twists`, `--water`, `--heroes` and
 `--villages` (0 to 1) and `--loop`, `--generator` (open the route generator, on those settings
-if given) and `--dump-scenery` (print what
-was placed along the route).
+if given), `--setup` (open the ride setup for the route), `--adventure` (Adventure mode),
+`--fuel <litres>` (start with that much in the tank), `--start-at fuel:<n>[:<metres back>]` (at,
+or short of, the route's nth gas station) and `--dump-scenery` (print what was placed along the
+route).
 
 The Android module is only included when an Android SDK is found, so the game code can still be
 built and tested without one.

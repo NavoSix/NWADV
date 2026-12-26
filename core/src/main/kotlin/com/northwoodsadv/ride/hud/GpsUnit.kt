@@ -185,6 +185,18 @@ class GpsUnit(private val world: World, private val tracker: RouteTracker, priva
             if (zoom <= (if (place) 4000 else 1300)) labels += Triple(px, py, l.name)
         }
 
+        // Gas stations (Adventure mode): a small pump-orange square with a dark "nozzle".
+        if (settings.adventure) for (st in world.ground.scenery.fuelStops) {
+            if (abs(st.x - bx) > reach * 1.5 || abs(st.y - by) > reach * 1.5) continue
+            val px = sx(st.x.toFloat(), st.y.toFloat()); val py = sy(st.x.toFloat(), st.y.toFloat())
+            if (px < x || px > x + w || py < mapY || py > mapY + mapH) continue
+            val r = ui.u * 0.6f
+            sh.color = Color.BLACK; sh.rect(px - r - ui.u * 0.15f, py - r - ui.u * 0.15f, (r + ui.u * 0.15f) * 2, (r + ui.u * 0.15f) * 2)
+            sh.color = GAS; sh.rect(px - r, py - r, r * 2, r * 2)
+            sh.color = Color.BLACK; sh.rect(px - r * 0.45f, py - r * 0.6f, r * 0.9f, r * 1.1f)
+            if (zoom <= 1300) labels += Triple(px, py, "Gas")
+        }
+
         // The rest of the group.
         for (k in 0 until friends.size / 2) {
             val px = sx(friends[k * 2], friends[k * 2 + 1]); val py = sy(friends[k * 2], friends[k * 2 + 1])
@@ -307,6 +319,7 @@ class GpsUnit(private val world: World, private val tracker: RouteTracker, priva
     }
 
     companion object {
+        private val GAS = Color(1f, 0.62f, 0.1f, 1f)
         private val BEZEL = Color(0.08f, 0.08f, 0.09f, 0.95f)
         private val MAP_BG = Color(0.93f, 0.91f, 0.85f, 1f)
         private val FIELDS_BG = Color(0.12f, 0.13f, 0.15f, 1f)

@@ -32,6 +32,13 @@ enum class PropKind(val solid: Boolean) {
     VIEWER(false),
     /** Falls: a rock face [Prop.h] high and [Prop.hz] x 2 wide, the water facing [Prop.heading] (downstream). */
     WATERFALL(false),
+    /** A gas station's paved forecourt (flat, under everything else there). */
+    FUEL_LOT(false),
+    /** Its canopy over the pumps: four posts and a lit roof. */
+    FUEL_CANOPY(false),
+    FUEL_PUMP(true),
+    /** The tall sign by the road with the station's name and the price of regular. */
+    FUEL_SIGN(false),
 }
 
 /**
@@ -64,6 +71,12 @@ class Run(val kind: RunKind, val xs: DoubleArray, val ys: DoubleArray, val seed:
  * Something worth knowing about on the ride: named on the GPS and when you pass it. [view] is the
  * way to look to take it in (radians, east = 0), where there's a best way.
  */
+/**
+ * A gas station: its name, where to pull up (beside the pump island, at [x], [y]) and the way
+ * the island runs ([heading], along the road), and what regular costs there (US dollars a gallon).
+ */
+class FuelStop(val name: String, val x: Double, val y: Double, val heading: Double, val price: Double)
+
 class Landmark(val name: String, val kind: String, val x: Double, val y: Double, val view: Double = Double.NaN)
 
 /** One road leaving a junction. */
@@ -82,6 +95,8 @@ class Scenery(
     val runs: List<Run>,
     val landmarks: List<Landmark>,
     val junctions: List<Junction>,
+    /** Where fuel can be had: a gas station's pumps. */
+    val fuelStops: List<FuelStop> = emptyList(),
 ) {
     private val propGrid = HashMap<Long, IntArray>()
     private val runGrid = HashMap<Long, IntArray>()

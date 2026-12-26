@@ -69,6 +69,8 @@ class Settings : com.northwoodsadv.ride.progress.ProgressStore {
     /** Time of day a ride starts at (hours), or -1 for the clock on the wall. */
     var startHour = prefs.getFloat("startHour", 9f).toDouble()
     var headlights = prefs.getBoolean("headlights", true)
+    /** Adventure mode: fuel to manage (and more to come); otherwise a free ride. */
+    var adventure = prefs.getBoolean("adventure", false)
     /** Computer riders in the group (0 = riding alone), up to [com.northwoodsadv.ride.group.GroupRide.MAX_RIDERS]. */
     var groupRiders = prefs.getInteger("groupRiders", 0).coerceIn(0, com.northwoodsadv.ride.group.GroupRide.MAX_RIDERS)
     /** The player's place in the group at the start: 0 leads, [groupRiders] is the sweep at the back. */
@@ -96,6 +98,7 @@ class Settings : com.northwoodsadv.ride.progress.ProgressStore {
         prefs.putFloat("timeSpeed", timeSpeed.toFloat())
         prefs.putFloat("startHour", startHour.toFloat())
         prefs.putBoolean("headlights", headlights)
+        prefs.putBoolean("adventure", adventure)
         prefs.putInteger("groupRiders", groupRiders)
         prefs.putInteger("groupSlot", groupSlot)
         prefs.putString("groupPace", groupPace.name)

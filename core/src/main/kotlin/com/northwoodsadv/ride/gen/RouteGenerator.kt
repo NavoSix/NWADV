@@ -889,6 +889,7 @@ object RouteGenerator {
                 villages += s
             }
             for (s in towns.map { it to true } + villages.sorted().map { it to false }) settle(s.first, s.second)
+            fuelStops()
             // A few lone side roads (farms and camps) between villages.
             val lone = (p.villages * total / 2200).roundToInt()
             repeat(lone) {
@@ -914,6 +915,60 @@ object RouteGenerator {
             nodes += GenNode(id(), mapOf("shop" to "general", "name" to "$name General Store"), sx + sin(sh2) * side * 25, sy - cos(sh2) * side * 25)
             val (mx, my, _) = at(s + 160)
             nodes += GenNode(id(), mapOf("historic" to "marker", "name" to "$name ${names.pick(HISTORY)}"), mx, my)
+        }
+
+        /** Where fuel can be had along the route (metres along it). */
+        private val fuelAt = ArrayList<Double>()
+
+        /** A gas station by a paved road at [s] along the route, named after [place] or not. */
+        private fun gasStation(s: Double, place: String?) {
+            if (fuelAt.any { abs(it - s) < 1500 }) return
+            val (x, y, h) = at(s)
+            val side = if (rng.nextBoolean()) 1 else -1
+            val name = if (place != null && rng.nextDouble() < 0.5) "$place Gas & Grocery" else names.pick(FUEL_NAMES)
+            nodes += GenNode(id(), mapOf("amenity" to "fuel", "name" to name), x - sin(h) * side * 20, y + cos(h) * side * 20)
+            fuelAt += s
+        }
+
+        /**
+         * Gas stations: in every town on a paved road, in some villages on one, and (so no part
+         * of a long ride is out of reach of fuel) on the paved road nearest the middle of any long
+         * stretch without; never on gravel or Class VI.
+         */
+        private fun fuelStops() {
+            val len = (xs.size - 1) * STEP
+            val places = nodes.filter { it.tags["place"] == "town" || it.tags["place"] == "village" }
+            for (n in places) {
+                val s = projectAlong(n.x, n.y)
+                val leg = legs.firstOrNull { s >= it.s0 && s <= it.s1 } ?: continue
+                if (!leg.kind.paved) continue
+                val town = n.tags["place"] == "town"
+                if (!town && rng.nextDouble() > 0.45) continue
+                // Out at the edge of town, on the paved road.
+                for (off in doubleArrayOf(260.0, -260.0, 380.0, -380.0)) {
+                    val at = s + off
+                    if (at > leg.s0 + 40 && at < leg.s1 - 40 && crossings.none { abs(it - at) < 120 }) { gasStation(at, n.tags["name"]); break }
+                }
+            }
+            // No stretch longer than FUEL_GAP without (from the start, where the tank's full).
+            val paved = legs.filter { it.kind.paved && it.length > 200 }
+            repeat(40) {
+                val stops = (listOf(0.0) + fuelAt.sorted() + listOf(len))
+                val gap = stops.zipWithNext().firstOrNull { (a, b) -> b - a > FUEL_GAP } ?: return
+                val mid = (gap.first + gap.second) / 2
+                val leg = paved.filter { l -> l.s1 > gap.first + 2000 && l.s0 < gap.second - 2000 }.minByOrNull { l -> abs((l.s0 + l.s1) / 2 - mid) } ?: return
+                val at = ((leg.s0 + leg.s1) / 2).coerceIn(leg.s0 + 60, leg.s1 - 60).let { a -> if (abs(a - mid) > FUEL_GAP / 2) a else mid.coerceIn(leg.s0 + 60, leg.s1 - 60) }
+                val before = fuelAt.size
+                gasStation(at, null)
+                if (fuelAt.size == before) return
+            }
+        }
+
+        /** Metres along the route nearest (x, y). */
+        private fun projectAlong(x: Double, y: Double): Double {
+            var best = 0; var bd = Double.MAX_VALUE
+            for (i in xs.indices step 2) { val d = (xs[i] - x) * (xs[i] - x) + (ys[i] - y) * (ys[i] - y); if (d < bd) { bd = d; best = i } }
+            return best * STEP
         }
 
         private fun pickWeighted(list: List<Leg>): Leg? {
@@ -1203,6 +1258,11 @@ object RouteGenerator {
     /** The [CROSSROADS] of a way's tags. */
     fun crossroads(tags: Map<String, String>): List<Double> =
         tags[CROSSROADS]?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() } ?: emptyList()
+    /** Longest stretch of a route (m) without a gas station, where there's a paved road to put one on. */
+    const val FUEL_GAP = 120_000.0
+    private val FUEL_NAMES = listOf("Granite State Fuel", "Pine Tree Gas", "Notch Fuel Stop", "Moose Country Store", "North Country Fuel",
+        "Kettle Pond Gas", "Old Stage Fuel & Deli", "Ridgeline Gas", "Birch Hill Fuel", "Covered Bridge Gas")
+
     /** How close (m) two marked places may be. */
     const val MARKER_GAP = 1500.0
 

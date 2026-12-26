@@ -100,6 +100,13 @@ object Bikes {
             rearBrakeMax = 420.0,
             dragArea = 0.58,
             groundClearanceLean = Math.toRadians(45.0),
+            // 15 litre tank. No reserve tap: the low-fuel light comes on with about 3 litres left.
+            // Owners see about 30 km/l (70 mpg US) at a steady 80 km/h.
+            displacementCc = 411.0,
+            fuelTankL = 15.0,
+            fuelReserveL = 3.0,
+            ratedFuelL100 = 3.4,
+            ratedFuelKmh = 80.0,
         ),
         sound = EngineSound.HIMALAYAN_411,
         look = { detail, paint -> HimalayanLook(detail, HimalayanPaint.byId(paint)) },
@@ -160,6 +167,13 @@ object Bikes {
             dragArea = 0.62,
             // The cylinders (and their bars) touch down before the pegs.
             groundClearanceLean = Math.toRadians(44.0),
+            // 20 litre tank (the Adventure's is 30), the reserve light at 4 litres; BMW gives
+            // 4.75 l/100 km (WMTC), about 50 mpg US.
+            displacementCc = 1254.0,
+            fuelTankL = 20.0,
+            fuelReserveL = 4.0,
+            ratedFuelL100 = 4.75,
+            ratedFuelKmh = 90.0,
         ),
         sound = EngineSound.BOXER,
         look = { detail, paint -> R1250GSLook(detail, GSPaint.byId(paint)) },
@@ -169,13 +183,13 @@ object Bikes {
         paints = GSPaint.entries.map { PaintOption(it.id, it.label, it.top, it.shroud) },
     )
 
-    /** The original stand-in: a generic 100 hp mid-weight adventure twin. */
+    /** The original stand-in: a generic 100 hp mid-weight adventure twin (20 l tank, about 4.8 l/100 km, like its real rivals). */
     val GENERIC_TWIN = BikeModel(
         id = "generic-twin",
         name = "Mid-weight ADV twin",
         owner = null,
         blurb = "A generic 100 hp parallel twin with long-travel suspension and aluminium panniers.",
-        spec = BikeSpec(),
+        spec = BikeSpec(displacementCc = 890.0),
         sound = EngineSound.TWIN_270,
         look = { _, _ -> GenericTwinLook() },
         engine = "~900 cc parallel twin",

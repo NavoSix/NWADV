@@ -88,7 +88,7 @@ class SceneryBuilder(
         }
         erratics()
         clearRoads()
-        return Scenery(props, runs, landmarks, junctions)
+        return Scenery(props, runs, landmarks, junctions, fuelStops)
     }
 
     /**
@@ -100,6 +100,7 @@ class SceneryBuilder(
         val solids = props.filter { it.kind.solid }
         val sc = Scenery(solids, emptyList(), emptyList(), emptyList())
         driveways.removeAll { d ->
+            if (d in forecourts) return@removeAll false
             val keep = d.line.length - 5
             var blocked = false
             var s = 0.0
@@ -838,6 +839,7 @@ class SceneryBuilder(
                     val view = if (fh != null) falls(sp.x, sp.y, fh, t["nwadv:width"]?.toDoubleOrNull() ?: 8.0, t["nwadv:up"]?.toDoubleOrNull() ?: 0.0, seed) else Double.NaN
                     if (marked) landmarks += Landmark(name, if (t["waterway"] == "waterfall") "Waterfall" else "Attraction", sp.x, sp.y, view)
                 }
+                t["amenity"] == "fuel" && osm.buildings.isEmpty() -> gasStation(sp.x, sp.y, name ?: "Gas", seed)
                 t["amenity"] == "place_of_worship" && osm.buildings.isEmpty() -> {
                     // A town that laid out its own green has its church on it already.
                     if (townChurches.any { hypot(it[0] - sp.x, it[1] - sp.y) < 400 }) continue
@@ -853,6 +855,58 @@ class SceneryBuilder(
                 }
             }
         }
+    }
+
+    private val fuelStops = ArrayList<FuelStop>()
+    /** Gas stations' lanes past the pumps (kept, though they lead to no door). */
+    private val forecourts = HashSet<Road>()
+
+    /**
+     * A gas station beside the road nearest (x, y): a paved forecourt off the road, a canopy over
+     * a pump island running along the road, the store behind (with its name) and a tall price
+     * sign at the roadside.
+     */
+    private fun gasStation(x: Double, y: Double, name: String, seed: Int) {
+        if (!nearestRoad(x, y, 60.0)) return
+        val road = roads[hit.line]
+        val side = if (hit.lateral >= 0) 1.0 else -1.0
+        val edge = road.halfWidth + ground.shoulder(road)
+        val lot = 10.0 // half depth of the forecourt, back from the road edge
+        val p0 = DoubleArray(3)
+        at(road, hit.along, side * (edge + lot), p0)
+        val toRoad = p0[2] - side * PI / 2 // the way the station faces
+        val cx = p0[0]; val cy = p0[1]
+        val c = cos(toRoad); val s = sin(toRoad)
+        fun local(u: Double, v: Double) = doubleArrayOf(cx + u * c - v * s, cy + u * s + v * c)
+        if (!dryLand(cx, cy) || !free(cx, cy, lot, 16.0, toRoad) || nearJunction(cx, cy, 25.0)) return
+        // Not across a side road: the store and the pump island clear of every road.
+        val stC = local(-lot - 6.5, 0.0)
+        if (!footprintClear(stC[0], stC[1], 6.5, 9.5, toRoad, 1.0) || !footprintClear(cx + c, cy + s, 1.0, 5.0, toRoad, 1.5)) return
+        val price = 3.19 + 0.04 * (seed.toLong().and(0xffff) % 13)
+        props += Prop(PropKind.FUEL_LOT, cx, cy, toRoad, lot + 0.5, 16.0, 0.0, seed)
+        props += Prop(PropKind.FUEL_CANOPY, cx + c * 1.0, cy + s * 1.0, toRoad, 4.5, 9.0, 5.0, seed + 1, listOf(name))
+        for (v in doubleArrayOf(-4.0, 4.0)) { val q = local(0.9, v); props += Prop(PropKind.FUEL_PUMP, q[0], q[1], toRoad, 0.35, 0.55, 1.7, seed + 2) }
+        val st = local(-lot - 6.5, 0.0)
+        props += Prop(PropKind.STORE, st[0], st[1], toRoad, 6.0, 9.0, 4.4, seed + 3, listOf(name), 0xe8e4da, 2)
+        val sg = local(lot - 1.0, 14.5)
+        props += Prop(PropKind.FUEL_SIGN, sg[0], sg[1], toRoad, 0.15, 1.3, 6.0, seed + 4, listOf(name, "%.2f".format(java.util.Locale.US, price)))
+        claim(cx, cy, lot + 13, 17.0, toRoad)
+        rectArea(Landcover.OPEN, cx - c * 6, cy - s * 6, lot + 14, 22.0, toRoad)
+        // A paved lane in off the road, past the pumps and back out (so it rides as tarmac).
+        val n = 16
+        val lane = Array(n + 1) { k ->
+            val t = k / n.toDouble()
+            val v = -18.0 + 36.0 * t
+            val u = 4.0 + (lot + 0.6 - 4.0) * Noise.smoothstep(9.0, 18.0, abs(v))
+            local(u, v)
+        }
+        val ln = Polyline(DoubleArray(n + 1) { lane[it][0] }, DoubleArray(n + 1) { lane[it][1] }).resample(2.0)
+        val dw = Road(DRIVEWAY_ID - driveways.size, RoadSpec(RoadKind.SERVICE, Surface.ASPHALT, 4.4, 0.0, null), ln, elevation)
+        dw.pin(0.0, road.heightAt((hit.along - 18).coerceAtLeast(0.0)), 6.0)
+        driveways += dw; forecourts += dw
+        // Pull up beside the pumps on the road side of the island.
+        val pull = local(3.2, 0.0)
+        fuelStops += FuelStop(name, pull[0], pull[1], toRoad + PI / 2, price)
     }
 
     /** Where towns and hamlets put their own church (the map's church nearby then isn't built again). */

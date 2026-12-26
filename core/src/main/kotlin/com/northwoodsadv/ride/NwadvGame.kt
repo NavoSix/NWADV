@@ -28,6 +28,8 @@ open class NwadvGame(val platform: Platform, private val startRoute: RouteParams
                 if (startRoute != null) settings.generator = startRoute
                 setScreen(com.northwoodsadv.ride.screens.GeneratorScreen(this))
             }
+            // Development: the ride setup for a route on the command line.
+            System.getProperty("nwadv.setup") != null && startRoute != null -> openRoute(startRoute)
             // Development: a route on the command line rides it straight away.
             startRoute != null -> beginRide(startRoute)
             else -> setScreen(MenuScreen(this))

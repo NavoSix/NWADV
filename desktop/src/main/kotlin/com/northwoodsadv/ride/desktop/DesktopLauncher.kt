@@ -35,6 +35,7 @@ fun main(args: Array<String>) {
     var touch = false
     var gpsCollapsed: Boolean? = null
     var group: List<Int>? = null
+    var adventure: Boolean? = null
     var i = 0
     while (i < args.size) {
         when (args[i]) {
@@ -53,6 +54,9 @@ fun main(args: Array<String>) {
             "--hour" -> System.setProperty("nwadv.hour", args[++i])
             "--clean-hud" -> System.setProperty("nwadv.cleanHud", "1")
             "--dev-streams" -> System.setProperty("nwadv.devStreams", args[++i])
+            "--adventure" -> adventure = true
+            "--setup" -> System.setProperty("nwadv.setup", "1")
+            "--fuel" -> System.setProperty("nwadv.fuel", args[++i])
             "--bike" -> System.setProperty("nwadv.bike", args[++i])
             "--paint" -> System.setProperty("nwadv.paint", args[++i])
             "--unlock-all" -> System.setProperty("nwadv.unlockAll", "1")
@@ -92,6 +96,7 @@ fun main(args: Array<String>) {
             super.create()
             camera?.let { settings.camera = com.northwoodsadv.ride.render.CameraMode.valueOf(it) }
             gpsCollapsed?.let { settings.gpsCollapsed = it }
+            adventure?.let { settings.adventure = it }
             group?.let { settings.groupRiders = it[0]; settings.groupSlot = it.getOrElse(1) { 0 } }
         }
         override fun render() {

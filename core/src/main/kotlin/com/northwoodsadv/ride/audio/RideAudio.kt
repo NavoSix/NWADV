@@ -67,6 +67,8 @@ class RideAudio : Disposable {
     @Volatile private var grains: GrainBank? = null
     @Volatile var volume = 0.8f
     @Volatile var muted = false
+    /** False while the engine misses (out of fuel, or coughing on the last of it). */
+    @Volatile var firing = true
 
     /** Another bike heard from the saddle: its engine and tyres, at [gain] for how far off it is (0 = silent). */
     class Voice {
@@ -101,7 +103,7 @@ class RideAudio : Disposable {
         val theirs = HashMap<Voice, RideSynth>()
         while (running) {
             synth.rpm = rpm.toDouble(); synth.throttle = throttle.toDouble(); synth.speed = speed.toDouble()
-            synth.slip = slip.toDouble(); synth.surface = surface; synth.engine = engine; synth.grains = grains; synth.volume = if (muted) 0.0 else volume.toDouble()
+            synth.slip = slip.toDouble(); synth.surface = surface; synth.engine = engine; synth.grains = grains; synth.firing = firing; synth.volume = if (muted) 0.0 else volume.toDouble()
             synth.fill(buf)
             for (v in voices) {
                 val g = v.gain
@@ -162,6 +164,8 @@ class RideSynth(private val rate: Int) {
     var engine = EngineSound.TWIN_270
     /** The rider's own wind noise (off for other bikes heard from the saddle). */
     var wind = true
+    /** False: the cylinders don't fire (a miss, or a dry tank), so no exhaust note. */
+    var firing = true
     /** Recorded firing cycles; null plays the synthesised engine. */
     var grains: GrainBank? = null
     private val rnd = Random(7)
@@ -291,7 +295,7 @@ class RideSynth(private val rate: Int) {
                 // Firing events.
                 for (f in eng.firingDeg) {
                     val fired = if (f == 0.0) lastAngle > a else lastAngle < f && a >= f
-                    if (fired) {
+                    if (fired && firing) {
                         // Real engines don't fire like a metronome: each cycle runs a few percent
                         // fast or slow (most at idle), which is the single's lope.
                         if (f == eng.firingDeg[0]) cycleJitter = 1 + (rnd.nextDouble() * 2 - 1) * (0.03 - 0.02 * thr)

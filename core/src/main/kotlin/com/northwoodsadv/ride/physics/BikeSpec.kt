@@ -59,6 +59,16 @@ class BikeSpec(
     val camberStiffness: Double = 0.9,
     /** Lean at which pegs / crash bars touch down. */
     val groundClearanceLean: Double = Math.toRadians(47.0),
+
+    /** Engine displacement (cc): its friction and pumping losses, and so its thirst at a given rpm. */
+    val displacementCc: Double = 900.0,
+    /** Fuel tank (litres), as the maker gives it. */
+    val fuelTankL: Double = 20.0,
+    /** Litres left when the low-fuel light comes on. */
+    val fuelReserveL: Double = 4.0,
+    /** The maker's (or a fair real-world) consumption, litres per 100 km at a steady [ratedFuelKmh] in top gear. */
+    val ratedFuelL100: Double = 4.8,
+    val ratedFuelKmh: Double = 90.0,
 ) {
     val mass get() = massBike + massRider
     /** Static suspension sag (m) with the rider aboard. */
